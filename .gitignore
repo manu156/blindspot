@@ -8,9 +8,8 @@
 bin/
 *.exe
 
-# Node dependencies & dist
+# Node dependencies
 ui/node_modules/
-internal/web/dist/
 
 # Test output artifacts
 analysis-*.json
