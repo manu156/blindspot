@@ -121,8 +121,8 @@ func LoadProject(dir string) (*ProjectManifest, *ssa.Program, map[string]*ssa.Fu
 		if !projectPkgPaths[fn.Pkg.Pkg.Path()] {
 			continue
 		}
-		// Skip synthetic init functions and compiler wrappers
-		if fn.Name() == "init" || strings.HasPrefix(fn.Name(), "$") {
+		// Skip synthetic init functions, closures, and compiler wrappers (e.g. main$1, defer closures)
+		if fn.Name() == "init" || strings.HasPrefix(fn.Name(), "$") || strings.Contains(fn.Name(), "$") {
 			continue
 		}
 

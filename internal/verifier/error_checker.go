@@ -2,6 +2,7 @@ package verifier
 
 import (
 	"fmt"
+	"go/token"
 	"go/types"
 	"strings"
 
@@ -51,14 +52,25 @@ func checkUncheckedErrors(fn *ssa.Function, paths []cfg.ExecutionPath) []Issue {
 			}
 
 			// Check if errValue is ever tested in an If instruction in the function
-			if isErrorChecked(errValue) {
+			if isErrorChecked(errValue) || isErrorPropagated(fn, errValue) || isErrorPropagated(fn, call) {
 				continue
 			}
 
 			// Find paths that execute this call and reach a successful return (nil error)
 			var vulnerablePaths []string
 			for _, p := range traversingPaths {
-				if isSuccessTerminal(p) {
+				// If this path returns the error produced by this call, it is being propagated
+				isPropagated := false
+				for _, ret := range p.ReturnValues {
+					if ret == call.Name() ||
+						(errValue != nil && ret == errValue.Name()) ||
+						ret == cfg.ResolveOperandName(call) ||
+						(errValue != nil && ret == cfg.ResolveOperandName(errValue)) {
+						isPropagated = true
+						break
+					}
+				}
+				if !isPropagated && isSuccessTerminal(p) {
 					vulnerablePaths = append(vulnerablePaths, p.ID)
 				}
 			}
@@ -148,24 +160,36 @@ func isErrorChecked(val ssa.Value) bool {
 		switch r := ref.(type) {
 		case *ssa.If:
 			return true
+		case *ssa.Return:
+			// Error is returned/propagated to caller
+			return true
 		case *ssa.BinOp:
 			if r.Referrers() != nil {
 				for _, subRef := range *r.Referrers() {
 					if _, ok := subRef.(*ssa.If); ok {
 						return true
 					}
+					if _, ok := subRef.(*ssa.Return); ok {
+						return true
+					}
 				}
 			}
 		default:
-			// Check recursively if this instruction feeds into an If or BinOp
+			// Check recursively if this instruction feeds into an If, Return, or BinOp
 			if refVal, ok := ref.(ssa.Value); ok && refVal.Referrers() != nil {
 				for _, subRef := range *refVal.Referrers() {
 					if _, ok := subRef.(*ssa.If); ok {
 						return true
 					}
+					if _, ok := subRef.(*ssa.Return); ok {
+						return true
+					}
 					if binOp, ok := subRef.(*ssa.BinOp); ok && binOp.Referrers() != nil {
 						for _, bRef := range *binOp.Referrers() {
 							if _, ok := bRef.(*ssa.If); ok {
+								return true
+							}
+							if _, ok := bRef.(*ssa.Return); ok {
 								return true
 							}
 						}
@@ -182,6 +206,40 @@ func isSuccessTerminal(p cfg.ExecutionPath) bool {
 		// A return with "nil" error or no Error constructor is considered success
 		if ret == "nil" || (!strings.Contains(ret, "Error") && !strings.Contains(ret, "err")) {
 			return true
+		}
+	}
+	return false
+}
+
+func isErrorPropagated(fn *ssa.Function, val ssa.Value) bool {
+	if fn == nil || val == nil {
+		return false
+	}
+	for _, block := range fn.Blocks {
+		if block == nil {
+			continue
+		}
+		for _, instr := range block.Instrs {
+			if ret, ok := instr.(*ssa.Return); ok {
+				for _, res := range ret.Results {
+					if res == val {
+						return true
+					}
+					if ext, ok := res.(*ssa.Extract); ok && ext.Tuple == val {
+						return true
+					}
+					// Handle defer returns: *t0 = val; ... t7 = *t0; return t7
+					if unOp, ok := res.(*ssa.UnOp); ok && unOp.Op == token.MUL {
+						if alloc, ok := unOp.X.(*ssa.Alloc); ok && alloc.Referrers() != nil {
+							for _, ref := range *alloc.Referrers() {
+								if store, ok := ref.(*ssa.Store); ok && store.Val == val {
+									return true
+								}
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 	return false
