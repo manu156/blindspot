@@ -12,13 +12,56 @@ import (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "blindspot",
+	Use:   "blindspot [path]",
 	Short: "Developer comprehension engine — verified business flow maps",
-	Long: `Blindspot translates complex Go functions into interactive,
+	Long: `Blindspot translates Go projects and functions into interactive,
 formally verified maps of business execution flows.
 
-It combines symbolic execution (SSA + Z3) with formal CFG construction
-to visualize every feasible path through your code.`,
+When run without arguments or with a directory path, Blindspot automatically
+discovers and classifies all entry points (HTTP routes, CLI commands, public APIs,
+and workers), verifies each path with Z3 SMT, and launches the interactive visualizer.`,
+	Args: cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		dir := "."
+		if len(args) > 0 {
+			dir = args[0]
+		}
+
+		skipSMT, _ := cmd.Flags().GetBool("skip-smt")
+		noServe, _ := cmd.Flags().GetBool("no-serve")
+		port, _ := cmd.Flags().GetInt("port")
+		output, _ := cmd.Flags().GetString("output")
+
+		ctx := context.Background()
+		fmt.Printf("📂 Scanning Go project at %s...\n", dir)
+
+		res, err := pipeline.RunProject(ctx, pipeline.ProjectOptions{
+			Dir:     dir,
+			SkipSMT: skipSMT,
+		})
+		if err != nil {
+			return err
+		}
+
+		if output != "" {
+			jsonData, err := json.MarshalIndent(res, "", "  ")
+			if err != nil {
+				return fmt.Errorf("failed to serialize project result: %w", err)
+			}
+			if err := os.WriteFile(output, jsonData, 0644); err != nil {
+				return fmt.Errorf("failed to write output: %w", err)
+			}
+			fmt.Printf("\n📄 Project results written to %s\n", output)
+		}
+
+		if noServe {
+			return nil
+		}
+
+		fmt.Printf("\n🚀 Launching Blindspot Project Hub on http://localhost:%d\n", port)
+		fmt.Println("Press Ctrl+C to stop.")
+		return web.ServeProject(port, res.Manifest, res.Analyses)
+	},
 }
 
 var analyzeCmd = &cobra.Command{
@@ -98,6 +141,11 @@ var serveCmd = &cobra.Command{
 }
 
 func init() {
+	rootCmd.Flags().IntP("port", "p", 8585, "Port for web visualizer")
+	rootCmd.Flags().Bool("skip-smt", false, "Skip Z3 SMT pruning")
+	rootCmd.Flags().Bool("no-serve", false, "Don't launch the web visualizer (print summary or save output)")
+	rootCmd.Flags().StringP("output", "o", "", "Save project analysis to a JSON file")
+
 	analyzeCmd.Flags().StringP("file", "f", "", "Go source file to analyze (required)")
 	analyzeCmd.Flags().String("func", "", "Function name to analyze (required)")
 	analyzeCmd.Flags().StringP("output", "o", "", "Output JSON file path (default: stdout)")

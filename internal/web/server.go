@@ -9,20 +9,85 @@ import (
 	"net/http"
 	"path"
 	"strings"
+
+	"github.com/manu/blindspot/internal/cfg"
+	"github.com/manu/blindspot/internal/pipeline"
 )
 
 //go:embed all:dist
 var distFS embed.FS
 
-// Serve starts the web server with the analysis data.
-func Serve(port int, analysisData json.RawMessage) error {
+// ServeProject starts the web server in project mode with entry point manifest and analyses.
+func ServeProject(port int, manifest *cfg.ProjectManifest, analyses map[string]*pipeline.Result) error {
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		return fmt.Errorf("failed to serialize manifest: %w", err)
+	}
+
+	analysesJSON := make(map[string][]byte)
+	var defaultAnalysis []byte
+
+	// Select high-priority default (first vulnerable entry point, or first entry point)
+	var defaultKey string
+	if manifest != nil && len(manifest.EntryPoints) > 0 {
+		defaultKey = manifest.EntryPoints[0].ID
+		for _, ep := range manifest.EntryPoints {
+			if ep.Blindspots != nil && ep.Blindspots.Proven > 0 {
+				defaultKey = ep.ID
+				break
+			}
+		}
+	}
+
+	for k, v := range analyses {
+		bytes, err := json.Marshal(v)
+		if err == nil {
+			analysesJSON[k] = bytes
+			if k == defaultKey {
+				defaultAnalysis = bytes
+			}
+		}
+	}
+
+	if defaultAnalysis == nil {
+		for _, bytes := range analysesJSON {
+			defaultAnalysis = bytes
+			break
+		}
+	}
+
 	mux := http.NewServeMux()
 
-	// API: serve the analysis result
+	// API: serve project manifest
+	mux.HandleFunc("GET /api/project", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Write(manifestJSON)
+	})
+
+	// API: serve analysis by entry point id or func name
 	mux.HandleFunc("GET /api/analysis", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Write(analysisData)
+
+		targetID := r.URL.Query().Get("id")
+		if targetID == "" {
+			targetID = r.URL.Query().Get("func")
+		}
+
+		if targetID != "" {
+			if data, ok := analysesJSON[targetID]; ok {
+				w.Write(data)
+				return
+			}
+		}
+
+		if defaultAnalysis != nil {
+			w.Write(defaultAnalysis)
+			return
+		}
+
+		http.Error(w, "analysis not found", http.StatusNotFound)
 	})
 
 	// Health check
@@ -31,6 +96,37 @@ func Serve(port int, analysisData json.RawMessage) error {
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 
+	return mountAndListen(mux, port)
+}
+
+// Serve starts the web server with single analysis data.
+func Serve(port int, analysisData json.RawMessage) error {
+	mux := http.NewServeMux()
+
+	// API: serve single analysis
+	mux.HandleFunc("GET /api/analysis", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Write(analysisData)
+	})
+
+	// Empty project manifest for single-function mode
+	mux.HandleFunc("GET /api/project", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Write([]byte(`{"name":"single_function","entry_points":[]}`))
+	})
+
+	// Health check
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":"ok"}`))
+	})
+
+	return mountAndListen(mux, port)
+}
+
+func mountAndListen(mux *http.ServeMux, port int) error {
 	// Mount embedded SPA
 	subFS, err := fs.Sub(distFS, "dist")
 	if err != nil {

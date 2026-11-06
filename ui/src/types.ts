@@ -41,7 +41,16 @@ export interface GuardCheckStep {
 
 export interface BlindspotIssue {
   id: string;
-  type: 'nil_dereference' | 'unchecked_error' | 'rollback_leak' | 'silent_fallthrough';
+  type:
+    | 'nil_dereference'
+    | 'unchecked_error'
+    | 'rollback_leak'
+    | 'silent_fallthrough'
+    | 'bounds_out_of_range'
+    | 'unsafe_type_assert'
+    | 'nil_map_write'
+    | 'context_leak'
+    | string;
   confidence: 'proven' | 'potential';
   severity: 'critical' | 'warning' | 'info';
   title: string;
@@ -89,3 +98,47 @@ export interface PipelineResult {
   milestones?: MilestoneGraph;
   blindspots?: BlindspotIssue[];
 }
+
+export type EntryPointCategory = 'route' | 'cli' | 'public_api' | 'worker' | 'internal';
+
+export interface RouteInfo {
+  method: string;
+  path: string;
+  router: string;
+}
+
+export interface BlindspotSummary {
+  total: number;
+  proven: number;
+  potential: number;
+  top_issues?: BlindspotIssue[];
+}
+
+export interface EntryPoint {
+  id: string;
+  name: string;
+  package: string;
+  file: string;
+  line: number;
+  category: EntryPointCategory;
+  route_info?: RouteInfo;
+  signature: string;
+  blindspots?: BlindspotSummary;
+}
+
+export interface ProjectStats {
+  total_entry_points: number;
+  routes_count: number;
+  cli_count: number;
+  public_api_count: number;
+  worker_count: number;
+  vulnerable_count: number;
+}
+
+export interface ProjectManifest {
+  name: string;
+  root_path: string;
+  entry_points: EntryPoint[];
+  stats: ProjectStats;
+}
+

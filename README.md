@@ -75,6 +75,28 @@ Blindspot’s long-term vision is an automated comprehension layer integrated in
 
 ---
 
+### Quickstart
+
+#### 1. Zero-Friction Project Scan (Use Case 2)
+Scan an entire Go package or repository, automatically classifying routes, CLI commands, workers, and public APIs:
+```bash
+# Scan current project and launch the Project Hub visualizer
+blindspot
+
+# Scan a specific directory or package
+blindspot ./testdata
+
+# Run formal verification without starting the web server (CI / headless mode)
+blindspot ./... --no-serve -o blindspot-report.json
+```
+
+#### 2. Single-Function Deep Dive
+```bash
+blindspot analyze --file handler.go --func ProcessOrder --serve
+```
+
+---
+
 ### Product Roadmap
 
 #### 🟢 Phase 1: Formal Verification Engine & Mathematical Ground Truth (Completed)
@@ -91,19 +113,19 @@ Blindspot’s long-term vision is an automated comprehension layer integrated in
   8. *Silent Branch Fallthrough* (unhandled domain cases in switch/if splits)
 - [x] **Interactive Web Visualizer:** Embedded React Flow canvas with milestone collapsing, linear spine layouts, nested condition tree with ancestor sticky scroll, and crimson hazard ghost nodes.
 
-#### 🚀 Phase 2: Project-Level Entry Point Discovery & Navigation (In Progress — Current Focus)
-- [ ] **Zero-Friction Project Scanning:** Run `blindspot .` or `blindspot ./pkg/...` without requiring manual `--file` and `--func` parameters.
-- [ ] **Automatic Entry Point Classifier:**
+#### 🟢 Phase 2: Project-Level Entry Point Discovery & Navigation (Completed)
+- [x] **Zero-Friction Project Scanning:** Run `blindspot .` or `blindspot ./pkg/...` without requiring manual `--file` and `--func` parameters.
+- [x] **Automatic Entry Point Classifier:**
   - 🌐 **HTTP & gRPC API Endpoints:** Identifies routes and handlers from `net/http`, Gin, Echo, Chi, and gRPC service definitions.
   - 🚀 **CLI Commands:** Detects `func main()` and Cobra command trees (`&cobra.Command{RunE: ...}`).
   - 📦 **Public Exported Library APIs:** Catalogs public package functions and exported struct receivers.
   - ⚡ **Background Workers & Listeners:** Detects event consumers, worker routines, and cron loops.
-- [ ] **Project Hub UI & Quick Switcher:**
+- [x] **Project Hub UI & Quick Switcher:**
   - Categorized Entry Point dashboard ranked by hazard severity (🔴 Proven Defects, 🟡 Potential Edge Cases, 🟢 Mathematically Clean).
-  - Quick Command Palette (`Cmd+K` / `Ctrl+K`) for instant fuzzy search across routes and commands.
+  - Quick Command Palette (`Cmd+K` / `Ctrl+K`) for instant fuzzy search across routes, commands, and functions.
   - Dynamic graph switching without reloading the web application.
 
-#### 🔀 Phase 3: Automated PR Diff Verification
+#### 🔀 Phase 3: Automated PR Diff Verification (Current Focus)
 - [ ] **Git Diff Intelligence (`blindspot diff` / `blindspot pr`):**
   - Compares working branch against `main` (or uncommitted staged changes).
   - Isolates modified functions and analyzes affected execution paths.

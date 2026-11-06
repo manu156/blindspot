@@ -10,6 +10,7 @@ import (
 	"github.com/manu/blindspot/internal/llm"
 	"github.com/manu/blindspot/internal/smt"
 	"github.com/manu/blindspot/internal/verifier"
+	"golang.org/x/tools/go/ssa"
 )
 
 // Result holds the complete pipeline output.
@@ -115,6 +116,128 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	return result, nil
+}
+
+// ProjectOptions configures a multi-package or project-wide scan.
+type ProjectOptions struct {
+	Dir         string
+	Model       string
+	SkipLLM     bool
+	SkipSMT     bool
+	ProjectRoot string
+}
+
+// ProjectResult holds the complete project scan and entry point analyses.
+type ProjectResult struct {
+	Manifest *cfg.ProjectManifest `json:"manifest"`
+	Analyses map[string]*Result   `json:"analyses"`
+}
+
+// RunFunction executes the analysis pipeline on an already-resolved SSA function.
+func RunFunction(ctx context.Context, fn *ssa.Function, opts Options) (*Result, error) {
+	result := &Result{}
+	paths := cfg.HarvestPaths(fn)
+
+	pos := fn.Prog.Fset.Position(fn.Pos())
+	analysis := &cfg.AnalysisResult{
+		File:       pos.Filename,
+		Function:   fn.Name(),
+		TotalPaths: len(paths),
+		Paths:      paths,
+	}
+	result.Analysis = analysis
+
+	if !opts.SkipSMT {
+		feasible, stats, err := smt.PrunePaths(ctx, paths)
+		if err == nil {
+			analysis.Paths = feasible
+			analysis.TotalPaths = len(feasible)
+			result.PruneStats = &stats
+		}
+	}
+
+	cfgGraph := cfg.BuildCFGGraph(fn, analysis.Paths)
+	result.Milestones = cfgGraph
+
+	vResult := verifier.VerifyFunction(ctx, fn, analysis.Paths)
+	var cfgIssues []cfg.BlindspotIssue
+	for _, issue := range vResult.Issues {
+		cfgIssues = append(cfgIssues, issue.ToCFG())
+	}
+	result.Blindspots = cfgIssues
+
+	cfg.InjectBlindspots(cfgGraph, cfgIssues)
+	return result, nil
+}
+
+// RunProject scans a project directory, classifies all entry points, and verifies them.
+func RunProject(ctx context.Context, opts ProjectOptions) (*ProjectResult, error) {
+	manifest, _, fnMap, err := cfg.LoadProject(opts.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load project: %w", err)
+	}
+
+	res := &ProjectResult{
+		Manifest: manifest,
+		Analyses: make(map[string]*Result),
+	}
+
+	fmt.Printf("🔍 Discovered %d entry points in %s:\n", len(manifest.EntryPoints), manifest.Name)
+	fmt.Printf("   🌐 Routes: %d  |  🚀 CLI: %d  |  📦 Public APIs: %d  |  ⚡ Workers: %d\n",
+		manifest.Stats.RoutesCount, manifest.Stats.CLICount, manifest.Stats.PublicAPICount, manifest.Stats.WorkerCount)
+	fmt.Println("🛡️ Running formal verification across all entry points...")
+
+	for i := range manifest.EntryPoints {
+		ep := &manifest.EntryPoints[i]
+		fn := fnMap[ep.ID]
+		if fn == nil {
+			fn = fnMap[ep.Name]
+		}
+		if fn == nil {
+			continue
+		}
+
+		funcOpts := Options{
+			FilePath: ep.File,
+			FuncName: ep.Name,
+			SkipSMT:  opts.SkipSMT,
+			SkipLLM:  true,
+		}
+
+		fnRes, err := RunFunction(ctx, fn, funcOpts)
+		if err != nil {
+			continue
+		}
+
+		res.Analyses[ep.ID] = fnRes
+		res.Analyses[ep.Name] = fnRes
+
+		proven := 0
+		potential := 0
+		for _, b := range fnRes.Blindspots {
+			if b.Confidence == cfg.ConfidenceProven {
+				proven++
+			} else {
+				potential++
+			}
+		}
+
+		ep.Blindspots = &cfg.BlindspotSummary{
+			Total:     len(fnRes.Blindspots),
+			Proven:    proven,
+			Potential: potential,
+			TopIssues: fnRes.Blindspots,
+		}
+
+		if proven > 0 {
+			manifest.Stats.VulnerableCount++
+		}
+	}
+
+	fmt.Printf("✅ Project verification complete: %d/%d entry points have proven defects\n",
+		manifest.Stats.VulnerableCount, manifest.Stats.TotalEntryPoints)
+
+	return res, nil
 }
 
 // ToJSON serializes the result to indented JSON.
