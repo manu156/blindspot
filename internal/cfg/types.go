@@ -38,11 +38,35 @@ type GuardCheckStep struct {
 	CodeLines   [2]int `json:"code_lines"`
 }
 
+// BlindspotConfidence distinguishes formally proven issues from potential/unconfirmed edge cases.
+type BlindspotConfidence string
+
+const (
+	ConfidenceProven    BlindspotConfidence = "proven"    // Formally verified by Z3 SMT solver
+	ConfidencePotential BlindspotConfidence = "potential" // Heuristic / potential edge case (collapsed by default)
+)
+
+// BlindspotIssue represents an unhandled, missing, or bypassed branch condition.
+type BlindspotIssue struct {
+	ID          string              `json:"id"`
+	Type        string              `json:"type"`       // "nil_dereference", "unchecked_error", "rollback_leak", "silent_fallthrough"
+	Confidence  BlindspotConfidence `json:"confidence"` // "proven" vs "potential"
+	Severity    string              `json:"severity"`   // "critical", "warning", "info"
+	Title       string              `json:"title"`
+	Description string              `json:"description"`
+	Line        int                 `json:"line"`
+	Target      string              `json:"target,omitempty"`
+	Remediation string              `json:"remediation,omitempty"`
+	MockPayload map[string]any      `json:"mock_payload,omitempty"`
+	PathIDs     []string            `json:"path_ids,omitempty"`
+	NodeID      string              `json:"node_id,omitempty"`
+}
+
 // Milestone is a node in the execution graph.
 type Milestone struct {
 	ID                string           `json:"id"`
 	Label             string           `json:"label"`
-	Type              string           `json:"type"` // "guard", "guard_pipeline", "business_logic", "error_exit", "side_effect"
+	Type              string           `json:"type"` // "guard", "guard_pipeline", "business_logic", "error_exit", "side_effect", "blindspot_ghost"
 	FailureExit       string           `json:"failure_exit,omitempty"`
 	ErrorBlockID      string           `json:"error_block_id,omitempty"`
 	ConditionsSummary string           `json:"conditions_summary,omitempty"`
@@ -50,6 +74,7 @@ type Milestone struct {
 	MockInput         any              `json:"mock_input,omitempty"`
 	CodeLines         [2]int           `json:"code_lines"`
 	PathIDs           []string         `json:"path_ids"`
+	Blindspots        []BlindspotIssue `json:"blindspots,omitempty"`
 }
 
 // MilestoneEdge connects two nodes in the execution graph.
@@ -57,13 +82,14 @@ type MilestoneEdge struct {
 	From     string `json:"from"`
 	To       string `json:"to"`
 	Label    string `json:"label,omitempty"`
-	EdgeType string `json:"edge_type"` // "success", "error", "fallthrough"
+	EdgeType string `json:"edge_type"` // "success", "error", "fallthrough", "ghost"
 }
 
 // MilestoneGraph is the complete execution graph.
 type MilestoneGraph struct {
-	FunctionName string          `json:"function_name"`
-	Summary      string          `json:"summary"`
-	Milestones   []Milestone     `json:"milestones"`
-	Edges        []MilestoneEdge `json:"edges"`
+	FunctionName string           `json:"function_name"`
+	Summary      string           `json:"summary"`
+	Milestones   []Milestone      `json:"milestones"`
+	Edges        []MilestoneEdge  `json:"edges"`
+	Blindspots   []BlindspotIssue `json:"blindspots,omitempty"`
 }

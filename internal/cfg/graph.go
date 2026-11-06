@@ -693,3 +693,70 @@ func uniqueStrings(slice []string) []string {
 	}
 	return result
 }
+
+// InjectBlindspots links verified and potential blindspot issues into the graph.
+// Formally proven issues generate dedicated "blindspot_ghost" nodes on the canvas.
+// Potential/unsure issues are attached directly to their parent milestones (collapsed by default in UI).
+func InjectBlindspots(graph *MilestoneGraph, issues []BlindspotIssue) {
+	if graph == nil || len(issues) == 0 {
+		return
+	}
+
+	graph.Blindspots = issues
+
+	for _, issue := range issues {
+		// Find closest matching milestone
+		var targetIdx = -1
+		for i, m := range graph.Milestones {
+			if m.Type == "blindspot_ghost" {
+				continue
+			}
+			if issue.Line >= m.CodeLines[0] && issue.Line <= m.CodeLines[1] {
+				targetIdx = i
+				break
+			}
+		}
+
+		// Fallback: match by preceding line or first milestone
+		if targetIdx == -1 {
+			for i, m := range graph.Milestones {
+				if m.Type == "blindspot_ghost" {
+					continue
+				}
+				if m.CodeLines[0] <= issue.Line {
+					targetIdx = i
+				}
+			}
+		}
+		if targetIdx == -1 && len(graph.Milestones) > 0 {
+			targetIdx = 0
+		}
+
+		if targetIdx >= 0 {
+			targetM := &graph.Milestones[targetIdx]
+			targetM.Blindspots = append(targetM.Blindspots, issue)
+
+			// For formally proven issues (Tier 1): generate a dedicated ghost node on canvas
+			if issue.Confidence == ConfidenceProven {
+				ghostID := fmt.Sprintf("ghost_%s", issue.ID)
+				ghostNode := Milestone{
+					ID:          ghostID,
+					Label:       issue.Title,
+					Type:        "blindspot_ghost",
+					CodeLines:   [2]int{issue.Line, issue.Line},
+					FailureExit: issue.Description,
+					MockInput:   issue.MockPayload,
+					PathIDs:     issue.PathIDs,
+					Blindspots:  []BlindspotIssue{issue},
+				}
+				graph.Milestones = append(graph.Milestones, ghostNode)
+				graph.Edges = append(graph.Edges, MilestoneEdge{
+					From:     targetM.ID,
+					To:       ghostID,
+					Label:    "⚠️ unhandled",
+					EdgeType: "ghost",
+				})
+			}
+		}
+	}
+}

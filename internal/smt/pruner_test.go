@@ -34,12 +34,15 @@ func TestTranslateToSMT(t *testing.T) {
 		t.Fatal("expected non-empty SMT script")
 	}
 
-	res, err := CheckSAT(context.Background(), smtScript)
+	res, model, err := CheckSATWithModel(context.Background(), smtScript)
 	if err != nil {
-		t.Fatalf("CheckSAT failed: %v", err)
+		t.Fatalf("CheckSATWithModel failed: %v", err)
 	}
 	if res != Sat {
 		t.Fatalf("expected sat, got %s", res)
+	}
+	if len(model) == 0 {
+		t.Logf("Note: model map is empty or unpopulated")
 	}
 }
 

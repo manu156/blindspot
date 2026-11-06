@@ -101,6 +101,11 @@ code, pre {
   stroke: var(--accent-cyan) !important;
 }
 
+.edge-ghost path {
+  stroke: var(--accent-rose) !important;
+  stroke-dasharray: 4 4 !important;
+}
+
 /* Animations */
 @keyframes pulseGlow {
   0%, 100% { opacity: 0.8; }

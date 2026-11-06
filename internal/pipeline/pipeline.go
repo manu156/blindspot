@@ -9,13 +9,15 @@ import (
 	"github.com/manu/blindspot/internal/cfg"
 	"github.com/manu/blindspot/internal/llm"
 	"github.com/manu/blindspot/internal/smt"
+	"github.com/manu/blindspot/internal/verifier"
 )
 
 // Result holds the complete pipeline output.
 type Result struct {
-	Analysis   *cfg.AnalysisResult `json:"analysis"`
-	PruneStats *smt.PruneStats     `json:"prune_stats,omitempty"`
-	Milestones *cfg.MilestoneGraph `json:"milestones,omitempty"`
+	Analysis   *cfg.AnalysisResult  `json:"analysis"`
+	PruneStats *smt.PruneStats      `json:"prune_stats,omitempty"`
+	Milestones *cfg.MilestoneGraph  `json:"milestones,omitempty"`
+	Blindspots []cfg.BlindspotIssue `json:"blindspots,omitempty"`
 }
 
 // Options configures the pipeline run.
@@ -69,6 +71,20 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	cfgGraph := cfg.BuildCFGGraph(fn, analysis.Paths)
 	result.Milestones = cfgGraph
 	fmt.Printf("   Generated deterministic CFG tree with %d nodes and %d edges\n", len(cfgGraph.Milestones), len(cfgGraph.Edges))
+
+	// Phase 2.5: Formal Blindspot Verification (SMT Proofs + Defect Detection)
+	fmt.Println("🛡️ Phase 2.5: Formal Blindspot verification...")
+	vResult := verifier.VerifyFunction(ctx, fn, analysis.Paths)
+	fmt.Printf("   Discovered %d blindspots (%d formally proven, %d potential)\n", vResult.Total, vResult.Proven, vResult.Potential)
+
+	var cfgIssues []cfg.BlindspotIssue
+	for _, issue := range vResult.Issues {
+		cfgIssues = append(cfgIssues, issue.ToCFG())
+	}
+	result.Blindspots = cfgIssues
+
+	// Inject blindspot ghost nodes and attachments into the graph
+	cfg.InjectBlindspots(cfgGraph, cfgIssues)
 
 	// Phase 3: Optional LLM Semantic Clustering (if not disabled)
 	if !opts.SkipLLM {

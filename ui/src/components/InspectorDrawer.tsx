@@ -14,6 +14,10 @@ import {
   GitBranch,
   ListFilter,
   FolderTree,
+  AlertTriangle,
+  ChevronRight,
+  ChevronDown,
+  Bug,
 } from 'lucide-react';
 
 interface InspectorDrawerProps {
@@ -272,6 +276,16 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   const [copiedPayload, setCopiedPayload] = useState(false);
   const [pathViewMode, setPathViewMode] = useState<'flat' | 'tree'>('flat');
   const [enableSticky, setEnableSticky] = useState<boolean>(true);
+  const [expandedPotential, setExpandedPotential] = useState<boolean>(false);
+
+  // Extract formally proven vs potential blindspots
+  const provenBlindspots = useMemo(() => {
+    return (milestone?.blindspots || []).filter((b) => b.confidence === 'proven');
+  }, [milestone]);
+
+  const potentialBlindspots = useMemo(() => {
+    return (milestone?.blindspots || []).filter((b) => b.confidence === 'potential');
+  }, [milestone]);
 
   // Find corresponding execution paths
   const matchingPaths = useMemo(() => {
@@ -563,6 +577,156 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
             {milestone.code_lines[1] > 0 ? `–${milestone.code_lines[1]}` : ''}
           </div>
         </div>
+
+        {/* 1. Formally Proven Blindspots (High Confidence / SMT Ground Truth) */}
+        {provenBlindspots.length > 0 && (
+          <div style={{ marginBottom: 16, flexShrink: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+              <AlertTriangle size={14} color="#f43f5e" />
+              <span style={{ fontSize: 11, fontWeight: 800, color: '#f87171', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                Formally Proven Defects ({provenBlindspots.length})
+              </span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {provenBlindspots.map((issue) => (
+                <div
+                  key={issue.id}
+                  style={{
+                    backgroundColor: 'rgba(244, 63, 94, 0.1)',
+                    border: '1px solid rgba(244, 63, 94, 0.4)',
+                    borderRadius: 6,
+                    padding: 10,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#fecdd3' }}>
+                      {issue.title}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 9,
+                        fontFamily: 'JetBrains Mono, monospace',
+                        fontWeight: 700,
+                        backgroundColor: '#f43f5e',
+                        color: '#fff',
+                        padding: '1px 5px',
+                        borderRadius: 3,
+                      }}
+                    >
+                      L{issue.line} · {issue.severity.toUpperCase()}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#e2e8f0', marginBottom: 6, lineHeight: 1.4 }}>
+                    {issue.description}
+                  </div>
+                  {issue.remediation && (
+                    <div
+                      style={{
+                        fontSize: 10,
+                        color: '#38bdf8',
+                        fontFamily: 'JetBrains Mono, monospace',
+                        backgroundColor: 'rgba(15, 23, 42, 0.6)',
+                        padding: '5px 8px',
+                        borderRadius: 4,
+                        marginBottom: issue.mock_payload ? 6 : 0,
+                      }}
+                    >
+                      Fix: {issue.remediation}
+                    </div>
+                  )}
+                  {issue.mock_payload && (
+                    <pre
+                      style={{
+                        backgroundColor: '#0a0e17',
+                        border: '1px solid #1e293b',
+                        borderRadius: 4,
+                        padding: '6px 8px',
+                        fontSize: 10,
+                        color: '#f87171',
+                        margin: 0,
+                        overflowX: 'auto',
+                      }}
+                    >
+                      {JSON.stringify(issue.mock_payload, null, 2)}
+                    </pre>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 2. Potential / Unsure Blindspots (Tier 2: Collapsed by Default) */}
+        {potentialBlindspots.length > 0 && (
+          <div style={{ marginBottom: 16, flexShrink: 0 }}>
+            <div
+              onClick={() => setExpandedPotential(!expandedPotential)}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '6px 10px',
+                borderRadius: 6,
+                backgroundColor: 'rgba(245, 158, 11, 0.08)',
+                border: '1px solid rgba(245, 158, 11, 0.3)',
+                cursor: 'pointer',
+                userSelect: 'none',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {expandedPotential ? <ChevronDown size={14} color="#f59e0b" /> : <ChevronRight size={14} color="#f59e0b" />}
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#fbbf24', textTransform: 'uppercase' }}>
+                  Potential Edge Cases ({potentialBlindspots.length})
+                </span>
+              </div>
+              <span
+                style={{
+                  fontSize: 9,
+                  fontFamily: 'JetBrains Mono, monospace',
+                  color: '#fbbf24',
+                  backgroundColor: 'rgba(245, 158, 11, 0.15)',
+                  padding: '1px 6px',
+                  borderRadius: 3,
+                }}
+              >
+                {expandedPotential ? 'Hide' : 'Unconfirmed · Audit'}
+              </span>
+            </div>
+
+            {expandedPotential && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                {potentialBlindspots.map((issue) => (
+                  <div
+                    key={issue.id}
+                    style={{
+                      backgroundColor: '#0f172a',
+                      border: '1px solid #1e293b',
+                      borderRadius: 6,
+                      padding: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: '#fbbf24' }}>
+                        {issue.title}
+                      </span>
+                      <span style={{ fontSize: 9, color: '#64748b', fontFamily: 'JetBrains Mono, monospace' }}>
+                        L{issue.line}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 10, color: '#94a3b8', lineHeight: 1.4, marginBottom: 4 }}>
+                      {issue.description}
+                    </div>
+                    {issue.remediation && (
+                      <div style={{ fontSize: 10, color: '#38bdf8', fontFamily: 'JetBrains Mono, monospace' }}>
+                        {issue.remediation}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Deterministic Mock Payload (Moved to Top) */}
         <div style={{ marginBottom: 16, flexShrink: 0 }}>

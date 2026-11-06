@@ -39,10 +39,25 @@ export interface GuardCheckStep {
   code_lines: [number, number];
 }
 
+export interface BlindspotIssue {
+  id: string;
+  type: 'nil_dereference' | 'unchecked_error' | 'rollback_leak' | 'silent_fallthrough';
+  confidence: 'proven' | 'potential';
+  severity: 'critical' | 'warning' | 'info';
+  title: string;
+  description: string;
+  line: number;
+  target?: string;
+  remediation?: string;
+  mock_payload?: Record<string, any>;
+  path_ids?: string[];
+  node_id?: string;
+}
+
 export interface Milestone {
   id: string;
   label: string;
-  type: 'guard' | 'guard_pipeline' | 'business_logic' | 'error_exit' | 'side_effect';
+  type: 'guard' | 'guard_pipeline' | 'business_logic' | 'error_exit' | 'side_effect' | 'blindspot_ghost';
   failure_exit?: string;
   error_block_id?: string;
   conditions_summary?: string;
@@ -50,13 +65,14 @@ export interface Milestone {
   mock_input?: Record<string, any>;
   code_lines: [number, number];
   path_ids: string[];
+  blindspots?: BlindspotIssue[];
 }
 
 export interface MilestoneEdge {
   from: string;
   to: string;
   label?: string;
-  edge_type: 'success' | 'error' | 'fallthrough';
+  edge_type: 'success' | 'error' | 'fallthrough' | 'ghost';
 }
 
 export interface MilestoneGraph {
@@ -64,10 +80,12 @@ export interface MilestoneGraph {
   summary: string;
   milestones: Milestone[];
   edges: MilestoneEdge[];
+  blindspots?: BlindspotIssue[];
 }
 
 export interface PipelineResult {
   analysis: AnalysisResult;
   prune_stats?: PruneStats;
   milestones?: MilestoneGraph;
+  blindspots?: BlindspotIssue[];
 }

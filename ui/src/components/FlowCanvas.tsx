@@ -17,12 +17,14 @@ import { MilestoneNode } from './nodes/MilestoneNode';
 import { GuardNode } from './nodes/GuardNode';
 import { GuardPipelineNode } from './nodes/GuardPipelineNode';
 import { ErrorExitNode } from './nodes/ErrorExitNode';
+import { GhostNode } from './nodes/GhostNode';
 
 const nodeTypes = {
   milestone: MilestoneNode,
   guard: GuardNode,
   guard_pipeline: GuardPipelineNode,
   error_exit: ErrorExitNode,
+  blindspot_ghost: GhostNode,
 };
 
 interface FlowCanvasProps {
@@ -71,16 +73,17 @@ const getLayoutedElements = (
 
   // Add all active milestone nodes to dagre
   activeMilestones.forEach((m) => {
+    const isGhost = m.type === 'blindspot_ghost';
     const isError = m.type === 'error_exit';
     const isGuard = m.type === 'guard';
     const isPipeline = m.type === 'guard_pipeline';
     const numSteps = m.guard_steps?.length || 1;
-    const width = isPipeline ? 360 : isGuard ? 300 : isError ? 220 : nodeWidth;
-    const height = isPipeline ? 75 + numSteps * 44 : isGuard ? 115 : isError ? 65 : nodeHeight;
+    const width = isGhost ? 260 : isPipeline ? 360 : isGuard ? 300 : isError ? 220 : nodeWidth;
+    const height = isGhost ? 90 : isPipeline ? 75 + numSteps * 44 : isGuard ? 115 : isError ? 65 : nodeHeight;
     dagreGraph.setNode(m.id, { width, height });
     initialNodes.push({
       id: m.id,
-      type: isPipeline ? 'guard_pipeline' : isGuard ? 'guard' : isError ? 'error_exit' : 'milestone',
+      type: isGhost ? 'blindspot_ghost' : isPipeline ? 'guard_pipeline' : isGuard ? 'guard' : isError ? 'error_exit' : 'milestone',
       position: { x: 0, y: 0 },
       data: { ...m, selected: m.id === selectedId },
     });
@@ -106,6 +109,7 @@ const getLayoutedElements = (
 
     dagreGraph.setEdge(edge.from, edge.to);
 
+    const isGhost = edge.edge_type === 'ghost';
     const isError = edge.edge_type === 'error';
     const isSuccess = edge.edge_type === 'success';
     const isGuard = milestones.find((m) => m.id === edge.from)?.type === 'guard';
@@ -115,25 +119,26 @@ const getLayoutedElements = (
       source: edge.from,
       target: edge.to,
       sourceHandle: isGuard && isError ? 'error' : isGuard && isSuccess ? 'success' : undefined,
-      className: isError ? 'edge-error' : isSuccess ? 'edge-success' : 'edge-fallthrough',
+      className: isGhost ? 'edge-ghost' : isError ? 'edge-error' : isSuccess ? 'edge-success' : 'edge-fallthrough',
       label: edge.label,
       labelStyle: {
-        fill: isError ? '#f87171' : isSuccess ? '#34d399' : '#94a3b8',
+        fill: isGhost || isError ? '#f87171' : isSuccess ? '#34d399' : '#94a3b8',
         fontSize: 10,
         fontFamily: 'JetBrains Mono, monospace',
       },
       labelBgStyle: {
-        fill: isError ? '#26121b' : '#141e33',
-        stroke: isError ? '#f43f5e' : '#1e293b',
+        fill: isGhost || isError ? '#26121b' : '#141e33',
+        stroke: isGhost || isError ? '#f43f5e' : '#1e293b',
         strokeWidth: 1,
         rx: 4,
         ry: 4,
       },
       labelBgPadding: [6, 3],
-      animated: isError,
+      animated: isGhost || isError,
+      style: isGhost ? { stroke: '#f43f5e', strokeDasharray: '4 4' } : undefined,
       markerEnd: {
         type: MarkerType.ArrowClosed,
-        color: isError ? '#f43f5e' : isSuccess ? '#10b981' : '#06b6d4',
+        color: isGhost || isError ? '#f43f5e' : isSuccess ? '#10b981' : '#06b6d4',
       },
     });
   });
