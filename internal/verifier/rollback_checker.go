@@ -17,13 +17,16 @@ type MutationEffect struct {
 }
 
 var mutatingActionKeywords = map[string][]string{
-	"charge":   {"refund", "cancel", "void"},
-	"pay":      {"refund", "revert"},
-	"deduct":   {"refund", "revert", "credit"},
-	"reserve":  {"release", "cancel", "unreserve"},
-	"lock":     {"unlock"},
-	"begin":    {"rollback"},
-	"allocate": {"deallocate", "free"},
+	"charge":    {"refund", "cancel", "void"},
+	"pay":       {"refund", "revert"},
+	"deduct":    {"refund", "revert", "credit"},
+	"reserve":   {"release", "cancel", "unreserve"},
+	"lock":      {"unlock"},
+	"begin":     {"rollback"},
+	"allocate":  {"deallocate", "free", "release"},
+	"provision": {"deprovision", "delete", "destroy"},
+	"create":    {"delete", "remove", "destroy", "cleanup"},
+	"mount":     {"unmount", "umount"},
 }
 
 // checkRollbackLeaks checks if an error exit path executed a state mutation without rolling it back.
