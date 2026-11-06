@@ -72,3 +72,46 @@ Blindspot’s long-term vision is an automated comprehension layer integrated in
 | **Output Format** | Text comments on pull request diffs | List of file/line error warnings | **Interactive, collapsible execution graph** |
 | **Context Level** | Line-by-line syntax & styling | Isolated syntax tokens | **End-to-end business flow & reachable state** |
 | **Actionability** | Suggests generic code rewrites | "Fix this regex / sanitize input" | **Visualizes all branches & outputs test payloads** |
+
+---
+
+### Product Roadmap
+
+#### 🟢 Phase 1: Formal Verification Engine & Mathematical Ground Truth (Completed)
+- [x] **Go SSA Path Harvester:** Precise branch extraction with loop-bounding and branch condition parsing.
+- [x] **Z3 SMT Pruning:** Eliminates mathematically unreachable paths; guarantees zero hallucinated execution routes.
+- [x] **8 Core Formal Checkers:**
+  1. *Nil Pointer Dereference* (Z3 SAT proof + exploit payload generation)
+  2. *Slice Bounds Out-of-Range* (Linear Integer Arithmetic bounds proof)
+  3. *Nil Map Assignment* (fatal runtime write panic detection)
+  4. *Unsafe Type Assertion* (single-value assertion missing comma-ok)
+  5. *Context & Timer Cancel Leak* (`context.WithTimeout/Cancel` missing deferred cancellation)
+  6. *Unchecked Error Return* (discarded/uninspected errors reaching success terminals)
+  7. *Rollback & State Mutation Leak* (uncompensated state mutations on error paths)
+  8. *Silent Branch Fallthrough* (unhandled domain cases in switch/if splits)
+- [x] **Interactive Web Visualizer:** Embedded React Flow canvas with milestone collapsing, linear spine layouts, nested condition tree with ancestor sticky scroll, and crimson hazard ghost nodes.
+
+#### 🚀 Phase 2: Project-Level Entry Point Discovery & Navigation (In Progress — Current Focus)
+- [ ] **Zero-Friction Project Scanning:** Run `blindspot .` or `blindspot ./pkg/...` without requiring manual `--file` and `--func` parameters.
+- [ ] **Automatic Entry Point Classifier:**
+  - 🌐 **HTTP & gRPC API Endpoints:** Identifies routes and handlers from `net/http`, Gin, Echo, Chi, and gRPC service definitions.
+  - 🚀 **CLI Commands:** Detects `func main()` and Cobra command trees (`&cobra.Command{RunE: ...}`).
+  - 📦 **Public Exported Library APIs:** Catalogs public package functions and exported struct receivers.
+  - ⚡ **Background Workers & Listeners:** Detects event consumers, worker routines, and cron loops.
+- [ ] **Project Hub UI & Quick Switcher:**
+  - Categorized Entry Point dashboard ranked by hazard severity (🔴 Proven Defects, 🟡 Potential Edge Cases, 🟢 Mathematically Clean).
+  - Quick Command Palette (`Cmd+K` / `Ctrl+K`) for instant fuzzy search across routes and commands.
+  - Dynamic graph switching without reloading the web application.
+
+#### 🔀 Phase 3: Automated PR Diff Verification
+- [ ] **Git Diff Intelligence (`blindspot diff` / `blindspot pr`):**
+  - Compares working branch against `main` (or uncommitted staged changes).
+  - Isolates modified functions and analyzes affected execution paths.
+- [ ] **PR Impact Summary Card:**
+  - Highlights newly introduced defects (e.g. `+1 New Unchecked Error introduced at line 48`).
+  - Verifies defect resolutions (`✅ Nil dereference resolved`).
+  - Visual diff overlay on the React Flow execution spine (blue for added branches, grey for deleted).
+
+#### 🌐 Phase 4: Inter-Procedural Inlining & Pluggable Language Frontends
+- [ ] **Inter-Procedural Helper Inlining:** Automatically inlines 1-level private helper functions (`validateInput`, `checkPermissions`) into business milestones.
+- [ ] **Standardized Blindspot Execution Protocol (BEP):** Decouples SMT solver, clustering, and visualizer as a universal core with pluggable language frontends (TypeScript/Node.js, Java/Kotlin).
