@@ -42,9 +42,8 @@ func checkNilDereferences(ctx context.Context, fn *ssa.Function, paths []cfg.Exe
 			}
 
 			cleanTarget := strings.TrimPrefix(ptrName, "*")
-			rootVar := strings.Split(cleanTarget, ".")[0]
-			// Only flag the first vulnerability per root target variable
-			if seenTargets[rootVar] {
+			// Only flag the first vulnerability per target expression
+			if seenTargets[cleanTarget] {
 				continue
 			}
 
@@ -60,6 +59,10 @@ func checkNilDereferences(ctx context.Context, fn *ssa.Function, paths []cfg.Exe
 				// Formulate SMT check: path.Conditions AND (ptr == nil)
 				smtScript := buildNilCheckSMT(path.Conditions, ptrName)
 				res, model, err := smt.CheckSATWithModel(ctx, smtScript)
+				if err != nil || res != smt.Sat {
+					// debug
+					_ = err
+				}
 				if err == nil && res == smt.Sat {
 					vulnerablePaths = append(vulnerablePaths, path.ID)
 					if triggeringPayload == nil {
@@ -69,7 +72,7 @@ func checkNilDereferences(ctx context.Context, fn *ssa.Function, paths []cfg.Exe
 			}
 
 			if len(vulnerablePaths) > 0 {
-				seenTargets[rootVar] = true
+				seenTargets[cleanTarget] = true
 				issues = append(issues, Issue{
 					ID:          fmt.Sprintf("blindspot_nil_%d", line),
 					Type:        "nil_dereference",
@@ -97,30 +100,33 @@ func extractPointerAccess(fn *ssa.Function, instr ssa.Instruction) (string, int)
 	}
 	line := fn.Prog.Fset.Position(pos).Line
 
+	var target string
 	switch v := instr.(type) {
 	case *ssa.FieldAddr:
 		if isPointer(v.X.Type()) {
-			name := resolveValueName(v.X)
-			return name, line
+			target = cfg.ResolveOperandName(v.X)
 		}
 	case *ssa.Field:
 		if isPointer(v.X.Type()) {
-			name := resolveValueName(v.X)
-			return name, line
+			target = cfg.ResolveOperandName(v.X)
 		}
 	case *ssa.UnOp:
+		// Only check explicit pointer dereferences (*ptr), not compiler SSA loads of struct fields
 		if v.Op == token.MUL && isPointer(v.X.Type()) {
-			name := resolveValueName(v.X)
-			return name, line
+			if _, isFieldAddr := v.X.(*ssa.FieldAddr); !isFieldAddr {
+				target = cfg.ResolveOperandName(v.X)
+			}
 		}
 	case *ssa.IndexAddr:
 		if isPointer(v.X.Type()) {
-			name := resolveValueName(v.X)
-			return name, line
+			target = cfg.ResolveOperandName(v.X)
 		}
 	}
 
-	return "", 0
+	if target == "" || (strings.HasPrefix(target, "t") && !strings.Contains(target, ".")) {
+		return "", 0
+	}
+	return target, line
 }
 
 func isPointer(t types.Type) bool {
@@ -131,41 +137,13 @@ func isPointer(t types.Type) bool {
 	return isPtr
 }
 
-func resolveValueName(v ssa.Value) string {
-	if v == nil {
-		return ""
-	}
-	switch val := v.(type) {
-	case *ssa.FieldAddr:
-		base := resolveValueName(val.X)
-		structType := val.X.Type().Underlying()
-		if ptr, ok := structType.(*types.Pointer); ok {
-			structType = ptr.Elem().Underlying()
-		}
-		if st, ok := structType.(*types.Struct); ok && val.Field < st.NumFields() {
-			fieldName := st.Field(val.Field).Name()
-			if base != "" {
-				return base + "." + fieldName
-			}
-			return fieldName
-		}
-	case *ssa.Parameter:
-		return val.Name()
-	case *ssa.FreeVar:
-		return val.Name()
-	}
-	name := v.Name()
-	if strings.HasPrefix(name, "t") {
-		return "req"
-	}
-	return name
-}
-
 func hasNilGuard(conditions []cfg.Condition, ptrName string) bool {
 	clean := strings.TrimPrefix(ptrName, "*")
 	for _, c := range conditions {
-		if (strings.Contains(c.LHS, clean) || strings.Contains(c.Source, clean)) &&
-			(c.RHS == "nil" || strings.Contains(c.Source, "nil")) {
+		lhsClean := strings.TrimPrefix(c.LHS, "*")
+		// A guard for pointer X must test X == nil or X != nil directly,
+		// NOT a nested subfield (e.g. X.Child != nil requires X to already be non-nil)
+		if lhsClean == clean && (c.RHS == "nil" || strings.Contains(c.Source, "nil")) {
 			return true
 		}
 	}
@@ -193,15 +171,14 @@ func buildNilCheckSMT(conditions []cfg.Condition, ptrName string) string {
 func synthesizeNilPayload(model map[string]string, ptrName string) map[string]any {
 	payload := make(map[string]any)
 	clean := strings.TrimPrefix(ptrName, "*")
-	clean = strings.TrimPrefix(clean, "req.")
 
 	payload[clean] = nil
 	for k, v := range model {
 		if strings.HasSuffix(k, "_is_nil") {
 			continue
 		}
-		key := strings.TrimPrefix(k, "req_")
-		payload[key] = v
+		cleanKey := strings.ReplaceAll(k, "_", ".")
+		payload[cleanKey] = v
 	}
 	return payload
 }

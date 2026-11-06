@@ -102,6 +102,11 @@ func negateOp(op token.Token) string {
 	}
 }
 
+// ResolveOperandName traces an SSA value back to a meaningful source-level name.
+func ResolveOperandName(v ssa.Value) string {
+	return resolveOperandName(v)
+}
+
 // resolveOperandName traces an SSA value back to a meaningful source-level name.
 func resolveOperandName(v ssa.Value) string {
 	if v == nil {

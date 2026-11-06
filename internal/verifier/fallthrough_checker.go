@@ -120,9 +120,9 @@ func resolveConditionName(v ssa.Value) string {
 		return "condition"
 	}
 	if binop, ok := v.(*ssa.BinOp); ok {
-		x := resolveValueName(binop.X)
-		y := resolveValueName(binop.Y)
+		x := cfg.ResolveOperandName(binop.X)
+		y := cfg.ResolveOperandName(binop.Y)
 		return fmt.Sprintf("%s %s %s", x, binop.Op.String(), y)
 	}
-	return v.Name()
+	return cfg.ResolveOperandName(v)
 }
