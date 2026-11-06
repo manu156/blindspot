@@ -103,7 +103,8 @@ func extractPointerAccess(fn *ssa.Function, instr ssa.Instruction) (string, int)
 	var target string
 	switch v := instr.(type) {
 	case *ssa.FieldAddr:
-		if isPointer(v.X.Type()) {
+		// Alloc is stack-allocated memory (e.g. var x Struct), which is never nil
+		if _, isAlloc := v.X.(*ssa.Alloc); !isAlloc && isPointer(v.X.Type()) {
 			target = cfg.ResolveOperandName(v.X)
 		}
 	case *ssa.Field:
@@ -111,15 +112,22 @@ func extractPointerAccess(fn *ssa.Function, instr ssa.Instruction) (string, int)
 			target = cfg.ResolveOperandName(v.X)
 		}
 	case *ssa.UnOp:
-		// Only check explicit pointer dereferences (*ptr), not compiler SSA loads of struct fields
+		// Only check explicit pointer dereferences (*ptr), not compiler SSA loads of struct fields or slice elements
 		if v.Op == token.MUL && isPointer(v.X.Type()) {
 			if _, isFieldAddr := v.X.(*ssa.FieldAddr); !isFieldAddr {
-				target = cfg.ResolveOperandName(v.X)
+				if _, isIndexAddr := v.X.(*ssa.IndexAddr); !isIndexAddr {
+					if _, isAlloc := v.X.(*ssa.Alloc); !isAlloc {
+						target = cfg.ResolveOperandName(v.X)
+					}
+				}
 			}
 		}
 	case *ssa.IndexAddr:
-		if isPointer(v.X.Type()) {
-			target = cfg.ResolveOperandName(v.X)
+		// Slice indexing is checked by bounds checker; only check pointer-to-array
+		if ptr, ok := v.X.Type().Underlying().(*types.Pointer); ok {
+			if _, isArray := ptr.Elem().Underlying().(*types.Array); isArray {
+				target = cfg.ResolveOperandName(v.X)
+			}
 		}
 	}
 

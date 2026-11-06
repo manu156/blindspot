@@ -136,3 +136,119 @@ func TestVerifyMinIOFallthrough(t *testing.T) {
 		t.Fatalf("unexpected issue type: %s", result.Issues[0].Type)
 	}
 }
+
+func TestVerifySliceBounds(t *testing.T) {
+	fn, err := cfg.LoadFunction("../../testdata/candidate_defects.go", "ProcessBatchTasks")
+	if err != nil {
+		t.Fatalf("failed to load function: %v", err)
+	}
+
+	paths := cfg.HarvestPaths(fn)
+	result := VerifyFunction(context.Background(), fn, paths)
+	if result == nil {
+		t.Fatal("expected verification result")
+	}
+
+	t.Logf("Slice bounds found %d issues", len(result.Issues))
+	for _, issue := range result.Issues {
+		t.Logf("  [%s][%s] L%d: %s (%s)", issue.Confidence, issue.Severity, issue.Line, issue.Title, issue.Type)
+	}
+
+	found := false
+	for _, issue := range result.Issues {
+		if issue.Type == "bounds_out_of_range" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected bounds_out_of_range issue")
+	}
+}
+
+func TestVerifyTypeAssertion(t *testing.T) {
+	fn, err := cfg.LoadFunction("../../testdata/candidate_defects.go", "DispatchEvent")
+	if err != nil {
+		t.Fatalf("failed to load function: %v", err)
+	}
+
+	paths := cfg.HarvestPaths(fn)
+	result := VerifyFunction(context.Background(), fn, paths)
+	if result == nil {
+		t.Fatal("expected verification result")
+	}
+
+	t.Logf("Type assert found %d issues", len(result.Issues))
+	for _, issue := range result.Issues {
+		t.Logf("  [%s][%s] L%d: %s (%s)", issue.Confidence, issue.Severity, issue.Line, issue.Title, issue.Type)
+	}
+
+	found := false
+	for _, issue := range result.Issues {
+		if issue.Type == "unsafe_type_assertion" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected unsafe_type_assertion issue")
+	}
+}
+
+func TestVerifyNilMapUpdate(t *testing.T) {
+	fn, err := cfg.LoadFunction("../../testdata/candidate_defects.go", "RecordMetrics")
+	if err != nil {
+		t.Fatalf("failed to load function: %v", err)
+	}
+
+	paths := cfg.HarvestPaths(fn)
+	result := VerifyFunction(context.Background(), fn, paths)
+	if result == nil {
+		t.Fatal("expected verification result")
+	}
+
+	t.Logf("Nil map found %d issues", len(result.Issues))
+	for _, issue := range result.Issues {
+		t.Logf("  [%s][%s] L%d: %s (%s)", issue.Confidence, issue.Severity, issue.Line, issue.Title, issue.Type)
+	}
+
+	found := false
+	for _, issue := range result.Issues {
+		if issue.Type == "nil_map_write" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected nil_map_write issue")
+	}
+}
+
+func TestVerifyContextLeak(t *testing.T) {
+	fn, err := cfg.LoadFunction("../../testdata/candidate_defects.go", "FetchWithTimeout")
+	if err != nil {
+		t.Fatalf("failed to load function: %v", err)
+	}
+
+	paths := cfg.HarvestPaths(fn)
+	result := VerifyFunction(context.Background(), fn, paths)
+	if result == nil {
+		t.Fatal("expected verification result")
+	}
+
+	t.Logf("Context leak found %d issues", len(result.Issues))
+	for _, issue := range result.Issues {
+		t.Logf("  [%s][%s] L%d: %s (%s)", issue.Confidence, issue.Severity, issue.Line, issue.Title, issue.Type)
+	}
+
+	found := false
+	for _, issue := range result.Issues {
+		if issue.Type == "context_leak" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected context_leak issue")
+	}
+}
