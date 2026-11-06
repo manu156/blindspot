@@ -1,0 +1,17 @@
+# API keys & secrets
+.orkey
+*.key
+.env*
+
+# Binaries
+/blindspot
+bin/
+*.exe
+
+# Node dependencies & dist
+ui/node_modules/
+internal/web/dist/
+
+# Test output artifacts
+analysis-*.json
+*.test
