@@ -252,3 +252,17 @@ func TestVerifyContextLeak(t *testing.T) {
 		t.Fatalf("expected context_leak issue")
 	}
 }
+
+func TestFrameworkContractsAndConstructors(t *testing.T) {
+	_, _, fnMap, err := cfg.LoadProject("../../testdata")
+	if err != nil {
+		t.Fatalf("failed to load project: %v", err)
+	}
+
+	for name, fn := range fnMap {
+		contract := ResolveFunctionContract(fn)
+		if contract != nil {
+			t.Logf("Function %s has contract %s (nonNullRecv=%v)", name, contract.Name, contract.NonNullReceiver)
+		}
+	}
+}

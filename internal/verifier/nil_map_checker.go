@@ -42,6 +42,11 @@ func checkNilMapUpdates(ctx context.Context, fn *ssa.Function, paths []cfg.Execu
 				continue
 			}
 
+			// If the map is a struct field initialized via make() in a package constructor, it's safe
+			if isStructFieldInitializedByConstructor(fn, mapUp.Map) {
+				continue
+			}
+
 			pos := mapUp.Pos()
 			if !pos.IsValid() {
 				continue
@@ -109,6 +114,24 @@ func isGuaranteedMakeMap(v ssa.Value) bool {
 	// Check if this value is an un-reassigned load from an Alloc initialized with MakeMap
 	if unOp, ok := v.(*ssa.UnOp); ok {
 		return isGuaranteedMakeMap(unOp.X)
+	}
+	return false
+}
+
+func isStructFieldInitializedByConstructor(fn *ssa.Function, mapVal ssa.Value) bool {
+	if mapVal == nil {
+		return false
+	}
+	if fieldAddr, ok := mapVal.(*ssa.FieldAddr); ok {
+		mapName := cfg.ResolveOperandName(mapVal)
+		return IsFieldInitializedByConstructor(fn, fieldAddr.X, mapName)
+	}
+	if field, ok := mapVal.(*ssa.Field); ok {
+		mapName := cfg.ResolveOperandName(mapVal)
+		return IsFieldInitializedByConstructor(fn, field.X, mapName)
+	}
+	if unOp, ok := mapVal.(*ssa.UnOp); ok {
+		return isStructFieldInitializedByConstructor(fn, unOp.X)
 	}
 	return false
 }

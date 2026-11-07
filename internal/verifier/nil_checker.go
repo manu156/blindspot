@@ -103,7 +103,7 @@ func extractPointerAccess(fn *ssa.Function, instr ssa.Instruction) (string, int)
 	var target string
 	switch v := instr.(type) {
 	case *ssa.FieldAddr:
-		if isFrameworkInjected(fn, v.X) {
+		if isGuaranteedNonNull(fn, v.X) {
 			return "", 0
 		}
 		// Alloc is stack-allocated memory (e.g. var x Struct), which is never nil
@@ -111,7 +111,7 @@ func extractPointerAccess(fn *ssa.Function, instr ssa.Instruction) (string, int)
 			target = cfg.ResolveOperandName(v.X)
 		}
 	case *ssa.Field:
-		if isFrameworkInjected(fn, v.X) {
+		if isGuaranteedNonNull(fn, v.X) {
 			return "", 0
 		}
 		if isPointer(v.X.Type()) {
@@ -120,7 +120,7 @@ func extractPointerAccess(fn *ssa.Function, instr ssa.Instruction) (string, int)
 	case *ssa.UnOp:
 		// Only check explicit pointer dereferences (*ptr), not compiler SSA loads of struct fields or slice elements
 		if v.Op == token.MUL && isPointer(v.X.Type()) {
-			if isFrameworkInjected(fn, v.X) {
+			if isGuaranteedNonNull(fn, v.X) {
 				return "", 0
 			}
 			if _, isFieldAddr := v.X.(*ssa.FieldAddr); !isFieldAddr {
@@ -132,7 +132,7 @@ func extractPointerAccess(fn *ssa.Function, instr ssa.Instruction) (string, int)
 			}
 		}
 	case *ssa.IndexAddr:
-		if isFrameworkInjected(fn, v.X) {
+		if isGuaranteedNonNull(fn, v.X) {
 			return "", 0
 		}
 		// Slice indexing is checked by bounds checker; only check pointer-to-array
@@ -157,28 +157,16 @@ func isPointer(t types.Type) bool {
 	return isPtr
 }
 
-func isFrameworkInjected(fn *ssa.Function, val ssa.Value) bool {
+func isGuaranteedNonNull(fn *ssa.Function, val ssa.Value) bool {
 	if val == nil {
 		return false
 	}
-	// 1. Method receiver (e.g. h *Handler, s *Service, s *Store, h *Hub)
-	if fn != nil && fn.Signature != nil && fn.Signature.Recv() != nil {
-		recv := fn.Signature.Recv()
-		if recv.Name() != "" && val.Name() == recv.Name() {
-			return true
-		}
-		if recv.Type() != nil && val.Type() != nil && val.Type().String() == recv.Type().String() {
-			return true
-		}
+	// 1. Parameter guaranteed non-nil by framework container contract (HTTP, RPC, CLI)
+	if IsContainerInjectedParameter(fn, val) {
+		return true
 	}
-	// 2. Framework-injected request context types
-	tStr := val.Type().String()
-	if strings.Contains(tStr, "gin.Context") ||
-		strings.Contains(tStr, "http.Request") ||
-		strings.Contains(tStr, "ResponseWriter") ||
-		strings.Contains(tStr, "context.Context") ||
-		strings.Contains(tStr, "echo.Context") ||
-		strings.Contains(tStr, "fiber.Ctx") {
+	// 2. Receiver guaranteed non-nil by framework contract or package constructor
+	if IsContractProtectedReceiver(fn, val) {
 		return true
 	}
 	return false
