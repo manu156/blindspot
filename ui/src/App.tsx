@@ -60,7 +60,7 @@ export const App: React.FC = () => {
       const json: PipelineResult = await res.json();
       setData(json);
 
-      if (json.milestones && json.milestones.milestones.length > 0) {
+      if (json.milestones && json.milestones.milestones && json.milestones.milestones.length > 0) {
         setSelectedMilestone(json.milestones.milestones[0]);
       }
 
@@ -114,7 +114,7 @@ export const App: React.FC = () => {
       }
       const json: PipelineResult = await res.json();
       setData(json);
-      if (json.milestones && json.milestones.milestones.length > 0) {
+      if (json.milestones && json.milestones.milestones && json.milestones.milestones.length > 0) {
         setSelectedMilestone(json.milestones.milestones[0]);
       } else {
         setSelectedMilestone(null);
@@ -400,7 +400,7 @@ export const App: React.FC = () => {
           </div>
 
           {/* Milestone clustering badge */}
-          {milestones && (
+          {milestones && (milestones.milestones || []).length > 0 && (
             <div
               style={{
                 display: 'flex',
@@ -416,7 +416,7 @@ export const App: React.FC = () => {
               <Sparkles size={14} color="#a855f7" />
               <span style={{ color: '#94a3b8' }}>Intent Clusters:</span>
               <span style={{ fontWeight: 600, color: '#c084fc' }}>
-                {milestones.milestones.length} Milestones
+                {(milestones.milestones || []).length} Milestones
               </span>
             </div>
           )}
@@ -436,7 +436,7 @@ export const App: React.FC = () => {
           >
             <CheckCircle2 size={14} color="#38bdf8" />
             <span style={{ color: '#94a3b8' }}>Raw Paths:</span>
-            <span style={{ fontWeight: 600, color: '#f8fafc' }}>{analysis.total_paths}</span>
+            <span style={{ fontWeight: 600, color: '#f8fafc' }}>{analysis?.total_paths || 0}</span>
           </div>
         </div>
       </header>
@@ -476,13 +476,13 @@ export const App: React.FC = () => {
               />
             ) : (
               <div style={{ padding: 40, color: '#94a3b8' }}>
-                No milestone clustering available. Raw execution paths: {analysis.paths.length}
+                No milestone clustering available. Raw execution paths: {(analysis?.paths || []).length}
               </div>
             )}
 
             <InspectorDrawer
               milestone={selectedMilestone}
-              allPaths={analysis.paths}
+              allPaths={analysis?.paths || []}
               onClose={() => setSelectedMilestone(null)}
             />
           </>

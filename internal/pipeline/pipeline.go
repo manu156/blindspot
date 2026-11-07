@@ -160,7 +160,7 @@ func RunFunction(ctx context.Context, fn *ssa.Function, opts Options) (*Result, 
 	result.Milestones = cfgGraph
 
 	vResult := verifier.VerifyFunction(ctx, fn, analysis.Paths)
-	var cfgIssues []cfg.BlindspotIssue
+	cfgIssues := make([]cfg.BlindspotIssue, 0)
 	for _, issue := range vResult.Issues {
 		cfgIssues = append(cfgIssues, issue.ToCFG())
 	}
@@ -222,11 +222,15 @@ func RunProject(ctx context.Context, opts ProjectOptions) (*ProjectResult, error
 			}
 		}
 
+		topIssues := fnRes.Blindspots
+		if topIssues == nil {
+			topIssues = make([]cfg.BlindspotIssue, 0)
+		}
 		ep.Blindspots = &cfg.BlindspotSummary{
 			Total:     len(fnRes.Blindspots),
 			Proven:    proven,
 			Potential: potential,
-			TopIssues: fnRes.Blindspots,
+			TopIssues: topIssues,
 		}
 
 		if proven > 0 {

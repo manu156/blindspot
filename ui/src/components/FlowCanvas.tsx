@@ -37,11 +37,14 @@ const nodeWidth = 280;
 const nodeHeight = 110;
 
 const getLayoutedElements = (
-  milestones: Milestone[],
-  graphEdges: MilestoneGraph['edges'],
+  milestones?: Milestone[] | null,
+  graphEdges?: MilestoneGraph['edges'] | null,
   selectedId?: string,
   isLinearMode: boolean = true
 ) => {
+  const safeMilestones = milestones || [];
+  const safeEdges = graphEdges || [];
+
   const dagreGraph = new dagre.graphlib.Graph();
   dagreGraph.setDefaultEdgeLabel(() => ({}));
   dagreGraph.setGraph({ rankdir: 'TB', nodesep: 60, ranksep: 75 });
@@ -53,13 +56,13 @@ const getLayoutedElements = (
   // Determine absorbed error exit blocks in linear mode
   const absorbedErrorBlockIDs = new Set<string>();
   if (isLinearMode) {
-    milestones.forEach((m) => {
+    safeMilestones.forEach((m) => {
       if (m.type === 'guard' && m.error_block_id) {
         absorbedErrorBlockIDs.add(m.error_block_id);
       }
     });
-    graphEdges.forEach((edge) => {
-      const fromNode = milestones.find((m) => m.id === edge.from);
+    safeEdges.forEach((edge) => {
+      const fromNode = safeMilestones.find((m) => m.id === edge.from);
       if (fromNode?.type === 'guard' && edge.edge_type === 'error') {
         absorbedErrorBlockIDs.add(edge.to);
       }
@@ -67,7 +70,7 @@ const getLayoutedElements = (
   }
 
   // Filter nodes for layout
-  const activeMilestones = milestones.filter(
+  const activeMilestones = safeMilestones.filter(
     (m) => !isLinearMode || !absorbedErrorBlockIDs.has(m.id)
   );
 
@@ -90,7 +93,7 @@ const getLayoutedElements = (
   });
 
   // Process edges
-  graphEdges.forEach((edge, index) => {
+  safeEdges.forEach((edge, index) => {
     // Skip self-loops if any
     if (edge.from === edge.to) return;
 
@@ -112,7 +115,7 @@ const getLayoutedElements = (
     const isGhost = edge.edge_type === 'ghost';
     const isError = edge.edge_type === 'error';
     const isSuccess = edge.edge_type === 'success';
-    const isGuard = milestones.find((m) => m.id === edge.from)?.type === 'guard';
+    const isGuard = safeMilestones.find((m) => m.id === edge.from)?.type === 'guard';
 
     initialEdges.push({
       id: `e_${edge.from}_${edge.to}_${index}`,
@@ -151,7 +154,7 @@ const getLayoutedElements = (
     const isError = node.type === 'error_exit';
     const isGuard = node.type === 'guard';
     const isPipeline = node.type === 'guard_pipeline';
-    const m = milestones.find((x) => x.id === node.id);
+    const m = safeMilestones.find((x) => x.id === node.id);
     const numSteps = m?.guard_steps?.length || 1;
     const w = isPipeline ? 360 : isGuard ? 300 : isError ? 220 : nodeWidth;
     const h = isPipeline ? 75 + numSteps * 44 : isGuard ? 115 : isError ? 65 : nodeHeight;
@@ -174,15 +177,18 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 }) => {
   const [isLinearMode, setIsLinearMode] = useState(true);
 
+  const safeMilestones = milestoneGraph?.milestones || [];
+  const safeEdges = milestoneGraph?.edges || [];
+
   const { nodes: initialNodes, edges: initialEdges } = useMemo(
     () =>
       getLayoutedElements(
-        milestoneGraph.milestones,
-        milestoneGraph.edges,
+        safeMilestones,
+        safeEdges,
         selectedMilestoneId,
         isLinearMode
       ),
-    [milestoneGraph, selectedMilestoneId, isLinearMode]
+    [safeMilestones, safeEdges, selectedMilestoneId, isLinearMode]
   );
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
@@ -195,12 +201,12 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
   const onNodeClick = useCallback(
     (_: React.MouseEvent, node: Node) => {
-      const milestone = milestoneGraph.milestones.find((m) => m.id === node.id);
+      const milestone = safeMilestones.find((m) => m.id === node.id);
       if (milestone) {
         onSelectMilestone(milestone);
       }
     },
-    [milestoneGraph, onSelectMilestone]
+    [safeMilestones, onSelectMilestone]
   );
 
   return (

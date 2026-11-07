@@ -54,9 +54,9 @@ function buildConditionTree(
     terminalPaths: [],
   };
 
-  variations.forEach(({ path, diffConditions }) => {
+  (variations || []).forEach(({ path, diffConditions }) => {
     let curr = root;
-    diffConditions.forEach((c) => {
+    (diffConditions || []).forEach((c) => {
       const key = c.source || c.raw;
       if (!curr.children.has(key)) {
         curr.children.set(key, {
@@ -79,14 +79,14 @@ function buildConditionTree(
   function convert(node: TempNode, pathPrefix: string = 'root'): ConditionTreeNode[] {
     const list: ConditionTreeNode[] = [];
     let idx = 0;
-    node.children.forEach((child) => {
+    (node.children || new Map()).forEach((child) => {
       const nodeId = `${pathPrefix}.${idx}_${child.key}`;
       idx++;
       list.push({
         id: nodeId,
         condition: child.condition!,
         children: convert(child, nodeId),
-        terminalPaths: child.terminalPaths,
+        terminalPaths: child.terminalPaths || [],
       });
     });
     return list;
@@ -290,18 +290,20 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   // Find corresponding execution paths
   const matchingPaths = useMemo(() => {
     if (!milestone) return [];
-    return allPaths.filter((p) => milestone.path_ids?.includes(p.id));
+    const paths = allPaths || [];
+    const pids = milestone.path_ids || [];
+    return paths.filter((p) => pids.includes(p.id));
   }, [milestone, allPaths]);
 
   // Analyze common conditions vs divergent path variations
   const { commonConditions, pathVariations } = useMemo(() => {
-    if (!milestone || matchingPaths.length === 0) {
+    if (!milestone || !matchingPaths || matchingPaths.length === 0) {
       return { commonConditions: [], pathVariations: [] };
     }
 
     if (matchingPaths.length === 1) {
       return {
-        commonConditions: matchingPaths[0].conditions,
+        commonConditions: matchingPaths[0].conditions || [],
         pathVariations: [
           {
             path: matchingPaths[0],
@@ -316,7 +318,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
 
     matchingPaths.forEach((path) => {
       const seenInPath = new Set<string>();
-      path.conditions.forEach((c) => {
+      (path.conditions || []).forEach((c) => {
         const key = c.source || c.raw;
         if (!seenInPath.has(key)) {
           seenInPath.add(key);
@@ -340,7 +342,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
     // Preserve the natural order of common conditions from the first path
     const commonConditions: Condition[] = [];
     const addedCommon = new Set<string>();
-    matchingPaths[0].conditions.forEach((c) => {
+    (matchingPaths[0]?.conditions || []).forEach((c) => {
       const key = c.source || c.raw;
       if (commonKeys.has(key) && !addedCommon.has(key)) {
         addedCommon.add(key);
@@ -351,7 +353,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
     // Differentiating conditions per path
     const pathVariations = matchingPaths.map((path) => ({
       path,
-      diffConditions: path.conditions.filter((c) => !commonKeys.has(c.source || c.raw)),
+      diffConditions: (path.conditions || []).filter((c) => !commonKeys.has(c.source || c.raw)),
     }));
 
     return { commonConditions, pathVariations };
@@ -573,8 +575,8 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
               color: '#38bdf8',
             }}
           >
-            Lines {milestone.code_lines[0]}
-            {milestone.code_lines[1] > 0 ? `–${milestone.code_lines[1]}` : ''}
+            Lines {milestone.code_lines?.[0] || 0}
+            {milestone.code_lines?.[1] && milestone.code_lines[1] > 0 ? `–${milestone.code_lines[1]}` : ''}
           </div>
         </div>
 
@@ -936,7 +938,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
               }}
             >
               {/* 1. Common Conditions (Shared across ALL paths visiting this node) */}
-              {commonConditions.length > 0 && (
+              {commonConditions && commonConditions.length > 0 && (
                 <div style={{ marginBottom: 12, flexShrink: 0 }}>
                   <div
                     style={{
@@ -975,7 +977,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                       overflowY: 'auto',
                     }}
                   >
-                    {commonConditions.map((c, i) => (
+                    {(commonConditions || []).map((c, i) => (
                       <div
                         key={i}
                         style={{
@@ -1229,7 +1231,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'space-between',
-                              marginBottom: diffConditions.length > 0 ? 4 : 0,
+                              marginBottom: (diffConditions?.length || 0) > 0 ? 4 : 0,
                             }}
                           >
                             <span
@@ -1259,12 +1261,12 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                             </span>
                           </div>
 
-                          {diffConditions.length === 0 ? (
+                          {(diffConditions?.length || 0) === 0 ? (
                             <div style={{ fontSize: 10, color: '#64748b', fontStyle: 'italic', paddingLeft: 2 }}>
                               (Follows common prerequisites directly)
                             </div>
                           ) : (
-                            diffConditions.map((c, i) => (
+                            (diffConditions || []).map((c, i) => (
                               <div
                                 key={i}
                                 style={{

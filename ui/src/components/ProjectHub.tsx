@@ -34,7 +34,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
 
   // Filter entry points
   const filteredEntryPoints = useMemo(() => {
-    return manifest.entry_points.filter((ep) => {
+    return (manifest.entry_points || []).filter((ep) => {
       // Category filter
       if (selectedCategory !== 'all' && ep.category !== selectedCategory) {
         return false;
@@ -388,7 +388,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
         {/* Category Pills */}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {[
-            { id: 'all', label: 'All Entry Points', count: manifest.entry_points.length },
+            { id: 'all', label: 'All Entry Points', count: (manifest.entry_points || []).length },
             { id: 'route', label: '🌐 Routes', count: stats.routes_count },
             { id: 'cli', label: '🚀 CLI', count: stats.cli_count },
             { id: 'public_api', label: '📦 Public APIs', count: stats.public_api_count },

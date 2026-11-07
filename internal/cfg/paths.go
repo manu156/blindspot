@@ -11,11 +11,11 @@ const maxLoopVisits = 1 // k=1 loop bound (MVP scope)
 
 // HarvestPaths performs a DFS from the entry block, collecting all root-to-leaf paths.
 func HarvestPaths(fn *ssa.Function) []ExecutionPath {
-	if len(fn.Blocks) == 0 {
-		return nil
+	if fn == nil || len(fn.Blocks) == 0 {
+		return make([]ExecutionPath, 0)
 	}
 
-	var paths []ExecutionPath
+	paths := make([]ExecutionPath, 0)
 	fset := fn.Prog.Fset
 
 	type frame struct {
@@ -26,8 +26,10 @@ func HarvestPaths(fn *ssa.Function) []ExecutionPath {
 	}
 
 	stack := []frame{{
-		block:   fn.Blocks[0],
-		visited: map[int]int{},
+		block:      fn.Blocks[0],
+		conditions: make([]Condition, 0),
+		visited:    map[int]int{},
+		blockIDs:   make([]int, 0),
 	}}
 
 	pathCounter := 0
@@ -74,11 +76,12 @@ func HarvestPaths(fn *ssa.Function) []ExecutionPath {
 		case *ssa.Panic:
 			pathCounter++
 			paths = append(paths, ExecutionPath{
-				ID:         fmt.Sprintf("path_%d", pathCounter),
-				Conditions: cloneConditions(f.conditions),
-				Terminal:   "panic",
-				BlockIDs:   newBlockIDs,
-				LineRange:  computeLineRange(fn, newBlockIDs, fset),
+				ID:           fmt.Sprintf("path_%d", pathCounter),
+				Conditions:   cloneConditions(f.conditions),
+				Terminal:     "panic",
+				ReturnValues: make([]string, 0),
+				BlockIDs:     newBlockIDs,
+				LineRange:    computeLineRange(fn, newBlockIDs, fset),
 			})
 
 		case *ssa.If:
@@ -119,7 +122,7 @@ func HarvestPaths(fn *ssa.Function) []ExecutionPath {
 
 func cloneConditions(conds []Condition) []Condition {
 	if conds == nil {
-		return nil
+		return make([]Condition, 0)
 	}
 	cloned := make([]Condition, len(conds))
 	copy(cloned, conds)
@@ -135,7 +138,7 @@ func copyVisited(m map[int]int) map[int]int {
 }
 
 func formatReturnValues(ret *ssa.Return) []string {
-	var vals []string
+	vals := make([]string, 0, len(ret.Results))
 	for _, r := range ret.Results {
 		vals = append(vals, resolveOperandName(r))
 	}

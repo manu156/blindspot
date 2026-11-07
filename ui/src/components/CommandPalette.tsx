@@ -27,7 +27,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   }, [isOpen]);
 
-  const filtered = entryPoints.filter((ep) => {
+  const filtered = (entryPoints || []).filter((ep) => {
     const q = query.toLowerCase();
     const matchesName = ep.name.toLowerCase().includes(q);
     const matchesFile = ep.file.toLowerCase().includes(q);

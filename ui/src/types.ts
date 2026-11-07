@@ -11,18 +11,18 @@ export interface Condition {
 
 export interface ExecutionPath {
   id: string;
-  conditions: Condition[];
+  conditions?: Condition[] | null;
   line_range: [number, number];
   terminal: string;
-  return_values: string[];
-  block_ids: number[];
+  return_values?: string[] | null;
+  block_ids?: number[] | null;
 }
 
 export interface AnalysisResult {
   file: string;
   function: string;
   total_paths: number;
-  paths: ExecutionPath[];
+  paths?: ExecutionPath[] | null;
 }
 
 export interface PruneStats {
@@ -73,7 +73,7 @@ export interface Milestone {
   guard_steps?: GuardCheckStep[];
   mock_input?: Record<string, any>;
   code_lines: [number, number];
-  path_ids: string[];
+  path_ids?: string[] | null;
   blindspots?: BlindspotIssue[];
 }
 
@@ -87,8 +87,8 @@ export interface MilestoneEdge {
 export interface MilestoneGraph {
   function_name: string;
   summary: string;
-  milestones: Milestone[];
-  edges: MilestoneEdge[];
+  milestones?: Milestone[] | null;
+  edges?: MilestoneEdge[] | null;
   blindspots?: BlindspotIssue[];
 }
 

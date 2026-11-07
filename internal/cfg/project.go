@@ -110,7 +110,7 @@ func LoadProject(dir string) (*ProjectManifest, *ssa.Program, map[string]*ssa.Fu
 	}
 
 	fnMap := make(map[string]*ssa.Function)
-	var entryPoints []EntryPoint
+	entryPoints := make([]EntryPoint, 0)
 	allFns := ssautil.AllFunctions(prog)
 
 	for fn := range allFns {

@@ -26,6 +26,9 @@ func BuildCFGGraph(fn *ssa.Function, paths []ExecutionPath) *MilestoneGraph {
 	graph := &MilestoneGraph{
 		FunctionName: fn.Name(),
 		Summary:      fmt.Sprintf("Deterministic compiler execution flow for %s (%d feasible paths)", fn.Name(), len(paths)),
+		Milestones:   make([]Milestone, 0),
+		Edges:        make([]MilestoneEdge, 0),
+		Blindspots:   make([]BlindspotIssue, 0),
 	}
 
 	activeBlockSet := make(map[int]bool)
@@ -40,11 +43,16 @@ func BuildCFGGraph(fn *ssa.Function, paths []ExecutionPath) *MilestoneGraph {
 		}
 
 		lineRange := computeBlockLines(b, fset)
+		pIDs := blockPaths[b.Index]
+		if pIDs == nil {
+			pIDs = make([]string, 0)
+		}
 		m := Milestone{
-			ID:        fmt.Sprintf("block_%d", b.Index),
-			CodeLines: lineRange,
-			PathIDs:   blockPaths[b.Index],
-			MockInput: synthesizeMockInput(b.Index, paths),
+			ID:         fmt.Sprintf("block_%d", b.Index),
+			CodeLines:  lineRange,
+			PathIDs:    pIDs,
+			MockInput:  synthesizeMockInput(b.Index, paths),
+			Blindspots: make([]BlindspotIssue, 0),
 		}
 
 		classifyBlock(b, fset, &m)
@@ -622,6 +630,9 @@ func MergeConsecutiveGuards(graph *MilestoneGraph) *MilestoneGraph {
 	newGraph := &MilestoneGraph{
 		FunctionName: graph.FunctionName,
 		Summary:      graph.Summary,
+		Milestones:   make([]Milestone, 0),
+		Edges:        make([]MilestoneEdge, 0),
+		Blindspots:   make([]BlindspotIssue, 0),
 	}
 
 	// Add pipeline nodes first
@@ -679,6 +690,16 @@ func MergeConsecutiveGuards(graph *MilestoneGraph) *MilestoneGraph {
 		newGraph.Edges = append(newGraph.Edges, e)
 	}
 
+	if newGraph.Milestones == nil {
+		newGraph.Milestones = make([]Milestone, 0)
+	}
+	if newGraph.Edges == nil {
+		newGraph.Edges = make([]MilestoneEdge, 0)
+	}
+	if newGraph.Blindspots == nil {
+		newGraph.Blindspots = make([]BlindspotIssue, 0)
+	}
+
 	return newGraph
 }
 
@@ -698,11 +719,17 @@ func uniqueStrings(slice []string) []string {
 // Formally proven issues generate dedicated "blindspot_ghost" nodes on the canvas.
 // Potential/unsure issues are attached directly to their parent milestones (collapsed by default in UI).
 func InjectBlindspots(graph *MilestoneGraph, issues []BlindspotIssue) {
-	if graph == nil || len(issues) == 0 {
+	if graph == nil {
 		return
+	}
+	if issues == nil {
+		issues = make([]BlindspotIssue, 0)
 	}
 
 	graph.Blindspots = issues
+	if len(issues) == 0 {
+		return
+	}
 
 	for _, issue := range issues {
 		// Find closest matching milestone
@@ -739,14 +766,22 @@ func InjectBlindspots(graph *MilestoneGraph, issues []BlindspotIssue) {
 			// For formally proven issues (Tier 1): generate a dedicated ghost node on canvas
 			if issue.Confidence == ConfidenceProven {
 				ghostID := fmt.Sprintf("ghost_%s", issue.ID)
+				pIDs := issue.PathIDs
+				if pIDs == nil {
+					pIDs = make([]string, 0)
+				}
+				mockInput := issue.MockPayload
+				if mockInput == nil {
+					mockInput = make(map[string]any)
+				}
 				ghostNode := Milestone{
 					ID:          ghostID,
 					Label:       issue.Title,
 					Type:        "blindspot_ghost",
 					CodeLines:   [2]int{issue.Line, issue.Line},
 					FailureExit: issue.Description,
-					MockInput:   issue.MockPayload,
-					PathIDs:     issue.PathIDs,
+					MockInput:   mockInput,
+					PathIDs:     pIDs,
 					Blindspots:  []BlindspotIssue{issue},
 				}
 				graph.Milestones = append(graph.Milestones, ghostNode)
