@@ -4,6 +4,7 @@ import { FlowCanvas } from './components/FlowCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { ProjectHub } from './components/ProjectHub';
 import { CommandPalette } from './components/CommandPalette';
+import { CodeSidebar } from './components/CodeSidebar';
 import {
   CheckCircle2,
   ShieldCheck,
@@ -17,6 +18,7 @@ import {
   Package,
   Zap,
   Search,
+  Code2,
 } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -25,6 +27,7 @@ export const App: React.FC = () => {
   const [currentEntryPoint, setCurrentEntryPoint] = useState<EntryPoint | null>(null);
   const [viewMode, setViewMode] = useState<'hub' | 'canvas'>('hub');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [codeSidebarOpen, setCodeSidebarOpen] = useState(true);
   const [loading, setLoading] = useState(true);
   const [functionLoading, setFunctionLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,12 +94,16 @@ export const App: React.FC = () => {
     initApp();
   }, []);
 
-  // Global keyboard shortcut for Command Palette (Cmd+K / Ctrl+K)
+  // Global keyboard shortcut for Command Palette (Cmd+K / Ctrl+K) and Code Sidebar (Cmd+B / Ctrl+B)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setCodeSidebarOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -345,6 +352,41 @@ export const App: React.FC = () => {
                   {analysis.file}
                 </span>
               </div>
+
+              <div style={{ height: 20, width: 1, backgroundColor: '#334155' }} />
+
+              <button
+                onClick={() => setCodeSidebarOpen((prev) => !prev)}
+                title="Toggle Source Code Sidebar (Cmd+B)"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '5px 10px',
+                  borderRadius: 6,
+                  backgroundColor: codeSidebarOpen ? '#141e33' : 'transparent',
+                  border: codeSidebarOpen ? '1px solid #38bdf8' : '1px solid #334155',
+                  color: codeSidebarOpen ? '#38bdf8' : '#94a3b8',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <Code2 size={13} color={codeSidebarOpen ? '#38bdf8' : '#94a3b8'} />
+                <span>Code</span>
+                <kbd
+                  style={{
+                    fontSize: 10,
+                    backgroundColor: '#1e293b',
+                    padding: '1px 4px',
+                    borderRadius: 3,
+                    color: '#f8fafc',
+                  }}
+                >
+                  ⌘B
+                </kbd>
+              </button>
             </>
           )}
         </div>
@@ -450,42 +492,56 @@ export const App: React.FC = () => {
             onOpenCommandPalette={() => setPaletteOpen(true)}
           />
         ) : (
-          <>
-            {functionLoading ? (
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  width: '100%',
-                  height: '100%',
-                  backgroundColor: '#0a0e17',
-                  color: '#f8fafc',
-                  gap: 16,
-                }}
-              >
-                <RefreshCw size={28} color="#38bdf8" style={{ animation: 'spin 1s linear infinite' }} />
-                <div style={{ fontSize: 14, color: '#94a3b8' }}>Loading verified execution map...</div>
-              </div>
-            ) : milestones ? (
-              <FlowCanvas
-                milestoneGraph={milestones}
-                onSelectMilestone={setSelectedMilestone}
-                selectedMilestoneId={selectedMilestone?.id}
-              />
-            ) : (
-              <div style={{ padding: 40, color: '#94a3b8' }}>
-                No milestone clustering available. Raw execution paths: {(analysis?.paths || []).length}
-              </div>
-            )}
-
-            <InspectorDrawer
-              milestone={selectedMilestone}
-              allPaths={analysis?.paths || []}
-              onClose={() => setSelectedMilestone(null)}
+          <div style={{ display: 'flex', width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}>
+            <CodeSidebar
+              isOpen={codeSidebarOpen}
+              onToggle={() => setCodeSidebarOpen((prev) => !prev)}
+              filePath={analysis.file}
+              functionName={analysis.function}
+              functionRange={analysis.function_range}
+              selectedMilestone={selectedMilestone}
+              allMilestones={milestones?.milestones || []}
+              blindspots={data.blindspots || milestones?.blindspots || []}
+              onSelectMilestone={setSelectedMilestone}
             />
-          </>
+
+            <div style={{ flex: 1, height: '100%', position: 'relative', overflow: 'hidden' }}>
+              {functionLoading ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: '100%',
+                    height: '100%',
+                    backgroundColor: '#0a0e17',
+                    color: '#f8fafc',
+                    gap: 16,
+                  }}
+                >
+                  <RefreshCw size={28} color="#38bdf8" style={{ animation: 'spin 1s linear infinite' }} />
+                  <div style={{ fontSize: 14, color: '#94a3b8' }}>Loading verified execution map...</div>
+                </div>
+              ) : milestones ? (
+                <FlowCanvas
+                  milestoneGraph={milestones}
+                  onSelectMilestone={setSelectedMilestone}
+                  selectedMilestoneId={selectedMilestone?.id}
+                />
+              ) : (
+                <div style={{ padding: 40, color: '#94a3b8' }}>
+                  No milestone clustering available. Raw execution paths: {(analysis?.paths || []).length}
+                </div>
+              )}
+
+              <InspectorDrawer
+                milestone={selectedMilestone}
+                allPaths={analysis?.paths || []}
+                onClose={() => setSelectedMilestone(null)}
+              />
+            </div>
+          </div>
         )}
       </main>
 

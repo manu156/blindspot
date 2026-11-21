@@ -21,6 +21,7 @@ export interface ExecutionPath {
 export interface AnalysisResult {
   file: string;
   function: string;
+  function_range?: [number, number];
   total_paths: number;
   paths?: ExecutionPath[] | null;
 }
@@ -141,4 +142,11 @@ export interface ProjectManifest {
   entry_points: EntryPoint[];
   stats: ProjectStats;
 }
+
+export interface SourceResponse {
+  file: string;
+  lines: string[];
+  total: number;
+}
+
 

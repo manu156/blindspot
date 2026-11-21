@@ -46,11 +46,29 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	paths := cfg.HarvestPaths(fn)
 	fmt.Printf("   Found %d execution paths\n", len(paths))
 
+	startLine := 0
+	endLine := 0
+	if fn != nil && fn.Pos().IsValid() {
+		startLine = fn.Prog.Fset.Position(fn.Pos()).Line
+	}
+	for _, p := range paths {
+		if p.LineRange[0] > 0 && (startLine == 0 || p.LineRange[0] < startLine) {
+			startLine = p.LineRange[0]
+		}
+		if p.LineRange[1] > endLine {
+			endLine = p.LineRange[1]
+		}
+	}
+	if endLine < startLine {
+		endLine = startLine
+	}
+
 	analysis := &cfg.AnalysisResult{
-		File:       opts.FilePath,
-		Function:   opts.FuncName,
-		TotalPaths: len(paths),
-		Paths:      paths,
+		File:          opts.FilePath,
+		Function:      opts.FuncName,
+		FunctionRange: [2]int{startLine, endLine},
+		TotalPaths:    len(paths),
+		Paths:         paths,
 	}
 	result.Analysis = analysis
 
@@ -139,11 +157,29 @@ func RunFunction(ctx context.Context, fn *ssa.Function, opts Options) (*Result, 
 	paths := cfg.HarvestPaths(fn)
 
 	pos := fn.Prog.Fset.Position(fn.Pos())
+	startLine := 0
+	endLine := 0
+	if pos.IsValid() {
+		startLine = pos.Line
+	}
+	for _, p := range paths {
+		if p.LineRange[0] > 0 && (startLine == 0 || p.LineRange[0] < startLine) {
+			startLine = p.LineRange[0]
+		}
+		if p.LineRange[1] > endLine {
+			endLine = p.LineRange[1]
+		}
+	}
+	if endLine < startLine {
+		endLine = startLine
+	}
+
 	analysis := &cfg.AnalysisResult{
-		File:       pos.Filename,
-		Function:   fn.Name(),
-		TotalPaths: len(paths),
-		Paths:      paths,
+		File:          pos.Filename,
+		Function:      fn.Name(),
+		FunctionRange: [2]int{startLine, endLine},
+		TotalPaths:    len(paths),
+		Paths:         paths,
 	}
 	result.Analysis = analysis
 

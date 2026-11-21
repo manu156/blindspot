@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/manu/blindspot/internal/cfg"
@@ -96,6 +98,8 @@ func ServeProject(port int, manifest *cfg.ProjectManifest, analyses map[string]*
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 
+	registerSourceEndpoint(mux)
+
 	return mountAndListen(mux, port)
 }
 
@@ -123,7 +127,53 @@ func Serve(port int, analysisData json.RawMessage) error {
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 
+	registerSourceEndpoint(mux)
+
 	return mountAndListen(mux, port)
+}
+
+type SourceResponse struct {
+	File  string   `json:"file"`
+	Lines []string `json:"lines"`
+	Total int      `json:"total"`
+}
+
+func registerSourceEndpoint(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/source", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+
+		filePath := r.URL.Query().Get("file")
+		if filePath == "" {
+			http.Error(w, `{"error":"file parameter required"}`, http.StatusBadRequest)
+			return
+		}
+
+		cleanPath := filepath.Clean(filePath)
+		info, err := os.Stat(cleanPath)
+		if err != nil || info.IsDir() {
+			http.Error(w, fmt.Sprintf(`{"error":"file not found: %s"}`, cleanPath), http.StatusNotFound)
+			return
+		}
+
+		data, err := os.ReadFile(cleanPath)
+		if err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"failed to read file: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
+		lines := strings.Split(normalized, "\n")
+		resp := SourceResponse{
+			File:  cleanPath,
+			Lines: lines,
+			Total: len(lines),
+		}
+
+		if err := json.NewEncoder(w).Encode(resp); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	})
 }
 
 func mountAndListen(mux *http.ServeMux, port int) error {

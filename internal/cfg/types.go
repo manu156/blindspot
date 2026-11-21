@@ -24,10 +24,11 @@ type ExecutionPath struct {
 
 // AnalysisResult is the Phase 1 output.
 type AnalysisResult struct {
-	File       string          `json:"file"`
-	Function   string          `json:"function"`
-	TotalPaths int             `json:"total_paths"`
-	Paths      []ExecutionPath `json:"paths"`
+	File          string          `json:"file"`
+	Function      string          `json:"function"`
+	FunctionRange [2]int          `json:"function_range"`
+	TotalPaths    int             `json:"total_paths"`
+	Paths         []ExecutionPath `json:"paths"`
 }
 
 // GuardCheckStep represents a single check inside a merged guard pipeline.
