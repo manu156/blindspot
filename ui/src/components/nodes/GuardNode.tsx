@@ -10,6 +10,25 @@ interface GuardNodeData extends Milestone {
 export const GuardNode: React.FC<NodeProps> = ({ data, selected }) => {
   const guard = data as unknown as GuardNodeData;
 
+  const bbName = guard.id.replace('block_', 'bb');
+  const linePart =
+    guard.code_lines && guard.code_lines[0] > 0
+      ? ` · L${guard.code_lines[0]}`
+      : '';
+  const blockTag = `${bbName}${linePart}`;
+
+  const renderGuardTitle = () => {
+    if (guard.label.startsWith('if ')) {
+      return (
+        <span>
+          <span style={{ color: '#c084fc', fontWeight: 700 }}>if </span>
+          <span style={{ color: '#f8fafc' }}>{guard.label.substring(3)}</span>
+        </span>
+      );
+    }
+    return <span>{guard.label}</span>;
+  };
+
   return (
     <div
       style={{
@@ -40,35 +59,60 @@ export const GuardNode: React.FC<NodeProps> = ({ data, selected }) => {
       />
 
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <ShieldAlert size={14} color="#f59e0b" />
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            backgroundColor: 'rgba(245, 158, 11, 0.12)',
+            padding: '2px 7px',
+            borderRadius: 5,
+            border: '1px solid rgba(245, 158, 11, 0.3)',
+          }}
+        >
+          <ShieldAlert size={13} color="#f59e0b" />
           <span
             style={{
               fontSize: 10,
-              fontWeight: 700,
+              fontWeight: 800,
               textTransform: 'uppercase',
               letterSpacing: '0.05em',
               color: '#f59e0b',
             }}
           >
-            Guard Check
+            Guard
           </span>
         </div>
         <span
           style={{
             fontSize: 11,
-            color: '#64748b',
+            fontWeight: 600,
+            color: '#94a3b8',
             fontFamily: 'JetBrains Mono, monospace',
+            backgroundColor: '#0a0e17',
+            padding: '2px 6px',
+            borderRadius: 4,
+            border: '1px solid #1e293b',
           }}
         >
-          {guard.id}
+          {blockTag}
         </span>
       </div>
 
       {/* Condition / Label */}
-      <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc', marginBottom: 6, lineHeight: 1.3 }}>
-        {guard.label}
+      <div
+        style={{
+          fontSize: 13,
+          fontWeight: 700,
+          fontFamily: 'JetBrains Mono, monospace',
+          color: '#f8fafc',
+          marginBottom: 8,
+          lineHeight: 1.4,
+          wordBreak: 'break-word',
+        }}
+      >
+        {renderGuardTitle()}
       </div>
 
       {/* Inline Early Error Exit Pill */}

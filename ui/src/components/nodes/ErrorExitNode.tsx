@@ -3,19 +3,41 @@ import { Handle, Position, NodeProps } from '@xyflow/react';
 import { OctagonX } from 'lucide-react';
 
 interface ErrorExitNodeData {
+  id?: string;
   label: string;
   exitCode?: string;
+  code_lines?: [number, number];
   selected?: boolean;
 }
 
 export const ErrorExitNode: React.FC<NodeProps> = ({ data, selected }) => {
   const node = data as unknown as ErrorExitNodeData;
 
+  const bbName = node.id ? node.id.replace('block_', 'bb') : '';
+  const linePart =
+    node.code_lines && node.code_lines[0] > 0
+      ? ` · L${node.code_lines[0]}`
+      : '';
+  const blockTag = bbName ? `${bbName}${linePart}` : '';
+
+  const renderTitle = () => {
+    const text = node.label || 'Early Return / Error';
+    if (text.startsWith('return')) {
+      return (
+        <span>
+          <span style={{ color: '#f87171', fontWeight: 700 }}>return</span>
+          <span style={{ color: '#fecdd3' }}>{text.substring(6)}</span>
+        </span>
+      );
+    }
+    return <span>{text}</span>;
+  };
+
   return (
     <div
       style={{
-        width: 220,
-        backgroundColor: '#26121b',
+        width: 230,
+        backgroundColor: '#1f131a',
         borderRadius: 8,
         border: `1.5px solid ${selected ? '#38bdf8' : '#f43f5e'}`,
         boxShadow: selected
@@ -37,23 +59,61 @@ export const ErrorExitNode: React.FC<NodeProps> = ({ data, selected }) => {
         }}
       />
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-        <OctagonX size={14} color="#f43f5e" />
-        <span
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+        <div
           style={{
-            fontSize: 10,
-            fontWeight: 700,
-            textTransform: 'uppercase',
-            letterSpacing: '0.05em',
-            color: '#f43f5e',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            backgroundColor: 'rgba(244, 63, 94, 0.12)',
+            padding: '2px 6px',
+            borderRadius: 4,
+            border: '1px solid rgba(244, 63, 94, 0.3)',
           }}
         >
-          Error Exit
-        </span>
+          <OctagonX size={12} color="#f43f5e" />
+          <span
+            style={{
+              fontSize: 10,
+              fontWeight: 800,
+              textTransform: 'uppercase',
+              letterSpacing: '0.05em',
+              color: '#f43f5e',
+            }}
+          >
+            Error Exit
+          </span>
+        </div>
+
+        {blockTag && (
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 600,
+              color: '#94a3b8',
+              fontFamily: 'JetBrains Mono, monospace',
+              backgroundColor: '#0a0e17',
+              padding: '1px 5px',
+              borderRadius: 4,
+              border: '1px solid #1e293b',
+            }}
+          >
+            {blockTag}
+          </span>
+        )}
       </div>
 
-      <div style={{ fontSize: 13, fontWeight: 600, color: '#fecdd3' }}>
-        {node.label || 'Early Return / Error'}
+      <div
+        style={{
+          fontSize: 12,
+          fontWeight: 700,
+          fontFamily: 'JetBrains Mono, monospace',
+          color: '#fecdd3',
+          lineHeight: 1.4,
+          wordBreak: 'break-word',
+        }}
+      >
+        {renderTitle()}
       </div>
     </div>
   );

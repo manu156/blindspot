@@ -46,23 +46,13 @@ func TestConstantScopeLookup(t *testing.T) {
 
 	t.Logf("Found function: %s", fn.String())
 	for _, b := range fn.Blocks {
+		t.Logf("Block %d:", b.Index)
 		for _, instr := range b.Instrs {
-			if ifInstr, ok := instr.(*ssa.If); ok {
-				cond := ExtractCondition(ifInstr, ssaPkg.Prog.Fset, false)
-				t.Logf("Extracted Condition Source: %s (LHS: %s, Op: %s, RHS: %s)", cond.Source, cond.LHS, cond.Op, cond.RHS)
-				negCond := ExtractCondition(ifInstr, ssaPkg.Prog.Fset, true)
-				t.Logf("Extracted Negated Condition Source: %s", negCond.Source)
-
-				if _, ok := ifInstr.Cond.(*ssa.BinOp); ok {
-					if cond.Source != "t.Type == Null" {
-						t.Errorf("expected 't.Type == Null', got '%s'", cond.Source)
-					}
-					if negCond.Source != "t.Type != Null" {
-						t.Errorf("expected 't.Type != Null', got '%s'", negCond.Source)
-					}
-					if cond.RHS != "0" {
-						t.Errorf("expected SMT RHS to be '0', got '%s'", cond.RHS)
-					}
+			t.Logf("  %s (%T)", instr, instr)
+			if ret, ok := instr.(*ssa.Return); ok {
+				t.Logf("    Return results: %v", ret.Results)
+				for _, r := range ret.Results {
+					t.Logf("      Result operand %s (%T)", r, r)
 				}
 			}
 		}

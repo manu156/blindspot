@@ -139,18 +139,26 @@ func classifyBlock(b *ssa.BasicBlock, fset *token.FileSet, m *Milestone) {
 
 		if hasError {
 			m.Type = "error_exit"
-			m.Label = fmt.Sprintf("Error Exit: return (%s)", strings.Join(retVals, ", "))
+			if len(retVals) > 0 {
+				m.Label = fmt.Sprintf("return %s", strings.Join(retVals, ", "))
+			} else {
+				m.Label = "return"
+			}
 			m.FailureExit = strings.Join(retVals, ", ")
 		} else {
 			m.Type = "business_logic"
-			m.Label = fmt.Sprintf("Return Success: (%s)", strings.Join(retVals, ", "))
+			if len(retVals) > 0 {
+				m.Label = fmt.Sprintf("return %s", strings.Join(retVals, ", "))
+			} else {
+				m.Label = "return"
+			}
 		}
 		return
 	}
 
 	if _, ok := lastInstr.(*ssa.Panic); ok {
 		m.Type = "error_exit"
-		m.Label = "Panic"
+		m.Label = "panic(...)"
 		m.FailureExit = "panic"
 		return
 	}
@@ -172,16 +180,9 @@ func classifyBlock(b *ssa.BasicBlock, fset *token.FileSet, m *Milestone) {
 			}
 		}
 
-		// Find calls inside the block (e.g. validateUser, checkInventory, etc.)
-		callName := findCallInBlock(b)
-
 		if isGuard {
 			m.Type = "guard"
-			if callName != "" {
-				m.Label = fmt.Sprintf("Guard: %s (%s)", callName, cond.Source)
-			} else {
-				m.Label = fmt.Sprintf("Guard: %s", cond.Source)
-			}
+			m.Label = fmt.Sprintf("if %s", cond.Source)
 			if errorBlock != nil {
 				m.ErrorBlockID = fmt.Sprintf("block_%d", errorBlock.Index)
 				errMsg := extractErrorMessage(errorBlock)
@@ -190,7 +191,7 @@ func classifyBlock(b *ssa.BasicBlock, fset *token.FileSet, m *Milestone) {
 				} else {
 					retVals := getBlockReturnValues(errorBlock)
 					if len(retVals) > 0 {
-						m.FailureExit = fmt.Sprintf("return (%s)", strings.Join(retVals, ", "))
+						m.FailureExit = fmt.Sprintf("return %s", strings.Join(retVals, ", "))
 					} else {
 						m.FailureExit = "Exit on check failure"
 					}
@@ -200,11 +201,7 @@ func classifyBlock(b *ssa.BasicBlock, fset *token.FileSet, m *Milestone) {
 			}
 		} else {
 			m.Type = "business_logic"
-			if callName != "" {
-				m.Label = fmt.Sprintf("Decision: %s (%s)", callName, cond.Source)
-			} else {
-				m.Label = fmt.Sprintf("Decision: %s", cond.Source)
-			}
+			m.Label = fmt.Sprintf("if %s", cond.Source)
 		}
 		return
 	}
@@ -213,7 +210,7 @@ func classifyBlock(b *ssa.BasicBlock, fset *token.FileSet, m *Milestone) {
 	callName := findCallInBlock(b)
 	if callName != "" {
 		m.Type = "side_effect"
-		m.Label = fmt.Sprintf("Call: %s", callName)
+		m.Label = fmt.Sprintf("%s(...)", callName)
 		return
 	}
 

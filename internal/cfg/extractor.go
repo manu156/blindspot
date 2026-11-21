@@ -225,6 +225,19 @@ func resolveOperandName(v ssa.Value) string {
 			}
 		}
 		return fmt.Sprintf("%s.field_%d", base, val.Field)
+	case *ssa.Slice:
+		if alloc, ok := val.X.(*ssa.Alloc); ok {
+			if pt, ok := alloc.Type().(*types.Pointer); ok {
+				if arr, ok := pt.Elem().(*types.Array); ok {
+					elemName := simplifyTypeName(arr.Elem().String())
+					if arr.Len() == 0 {
+						return fmt.Sprintf("[]%s{}", elemName)
+					}
+					return fmt.Sprintf("[]%s{...}", elemName)
+				}
+			}
+		}
+		return val.Name()
 	case *ssa.UnOp:
 		if val.Op == token.MUL { // pointer dereference (*x)
 			return resolveOperandName(val.X)
@@ -270,6 +283,14 @@ func deref(t types.Type) types.Type {
 		return p.Elem()
 	}
 	return t
+}
+
+// simplifyTypeName strips package path from a type name (e.g. "github.com/tidwall/gjson.Result" -> "Result").
+func simplifyTypeName(tName string) string {
+	if idx := strings.LastIndex(tName, "."); idx != -1 {
+		return tName[idx+1:]
+	}
+	return tName
 }
 
 // resolveTypeName returns a simplified type name for SMT translation.
