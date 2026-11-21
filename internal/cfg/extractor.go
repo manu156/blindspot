@@ -26,22 +26,31 @@ func ExtractCondition(ifInstr *ssa.If, fset *token.FileSet, negated bool) Condit
 		c.SourceLine = fset.Position(pos).Line
 	}
 
+	var currPkg *types.Package
+	if ifInstr.Block() != nil && ifInstr.Block().Parent() != nil && ifInstr.Block().Parent().Pkg != nil {
+		currPkg = ifInstr.Block().Parent().Pkg.Pkg
+	}
+
 	switch v := cond.(type) {
 	case *ssa.BinOp:
 		c.LHS = resolveOperandName(v.X)
 		c.RHS = resolveOperandName(v.Y)
 		c.LHSType = resolveTypeName(v.X.Type())
+
+		lhsDisplay := resolveOperandDisplayName(v.X, v.Y.Type(), currPkg)
+		rhsDisplay := resolveOperandDisplayName(v.Y, v.X.Type(), currPkg)
+
 		if negated {
 			c.Op = negateOp(v.Op)
-			c.Source = fmt.Sprintf("%s %s %s", c.LHS, c.Op, c.RHS)
+			c.Source = fmt.Sprintf("%s %s %s", lhsDisplay, c.Op, rhsDisplay)
 		} else {
 			c.Op = v.Op.String()
-			c.Source = fmt.Sprintf("%s %s %s", c.LHS, c.Op, c.RHS)
+			c.Source = fmt.Sprintf("%s %s %s", lhsDisplay, c.Op, rhsDisplay)
 		}
 	case *ssa.UnOp:
 		if v.Op == token.NOT {
 			c.Op = "!"
-			inner := resolveOperandName(v.X)
+			inner := resolveOperandDisplayName(v.X, nil, currPkg)
 			c.LHS = inner
 			c.LHSType = "bool"
 			if negated {
@@ -66,7 +75,7 @@ func ExtractCondition(ifInstr *ssa.If, fset *token.FileSet, negated bool) Condit
 			c.Source = c.LHS
 		}
 	default:
-		name := resolveOperandName(cond)
+		name := resolveOperandDisplayName(cond, nil, currPkg)
 		c.LHS = name
 		c.LHSType = resolveTypeName(cond.Type())
 		c.Op = "=="
@@ -80,6 +89,77 @@ func ExtractCondition(ifInstr *ssa.If, fset *token.FileSet, negated bool) Condit
 	}
 
 	return c
+}
+
+// resolveOperandDisplayName resolves an SSA value to a human-readable source expression,
+// mapping constants of named types back to their identifier declarations in the package types.Scope.
+func resolveOperandDisplayName(v ssa.Value, targetType types.Type, currPkg *types.Package) string {
+	if v == nil {
+		return "nil"
+	}
+
+	if c, ok := v.(*ssa.Const); ok {
+		if c.IsNil() || c.Value == nil {
+			return "nil"
+		}
+
+		if constName := lookupScopeConst(c, targetType, currPkg); constName != "" {
+			return constName
+		}
+
+		if c.Value.Kind() == constant.Float {
+			return c.Value.String()
+		}
+		return c.Value.ExactString()
+	}
+
+	return resolveOperandName(v)
+}
+
+// lookupScopeConst searches package scopes for a types.Const whose type and value match the SSA constant.
+func lookupScopeConst(c *ssa.Const, targetType types.Type, currPkg *types.Package) string {
+	if c == nil || c.Value == nil {
+		return ""
+	}
+
+	// Try c.Type() first, then targetType
+	var named *types.Named
+	if n, ok := c.Type().(*types.Named); ok {
+		named = n
+	} else if targetType != nil {
+		if n, ok := deref(targetType).(*types.Named); ok {
+			named = n
+		}
+	}
+
+	if named == nil {
+		return ""
+	}
+
+	pkg := named.Obj().Pkg()
+	if pkg == nil {
+		return ""
+	}
+
+	scope := pkg.Scope()
+	for _, name := range scope.Names() {
+		if name == "_" {
+			continue
+		}
+		obj := scope.Lookup(name)
+		if constObj, ok := obj.(*types.Const); ok {
+			if types.Identical(constObj.Type(), named) && constObj.Val() != nil {
+				if constant.Compare(constObj.Val(), token.EQL, c.Value) {
+					if currPkg != nil && pkg.Path() != currPkg.Path() && pkg.Name() != "" {
+						return pkg.Name() + "." + constObj.Name()
+					}
+					return constObj.Name()
+				}
+			}
+		}
+	}
+
+	return ""
 }
 
 // negateOp returns the logical negation of a comparison operator.
