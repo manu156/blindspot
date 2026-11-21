@@ -7,7 +7,7 @@ import (
 )
 
 func TestPipelinePhase1And2(t *testing.T) {
-	testFile, err := filepath.Abs("../../testdata/order_handler.go")
+	testFile, err := filepath.Abs("../../testdata/fixtures/order_handler.go")
 	if err != nil {
 		t.Fatalf("failed to resolve path: %v", err)
 	}

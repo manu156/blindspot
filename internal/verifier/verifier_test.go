@@ -8,7 +8,7 @@ import (
 )
 
 func TestVerifyAccountCheckout(t *testing.T) {
-	fn, err := cfg.LoadFunction("../../testdata/blindspot_cases.go", "ProcessAccountCheckout")
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/blindspot_cases.go", "ProcessAccountCheckout")
 	if err != nil {
 		t.Fatalf("failed to load function: %v", err)
 	}
@@ -34,7 +34,7 @@ func TestVerifyAccountCheckout(t *testing.T) {
 }
 
 func TestVerifyK8sCVE(t *testing.T) {
-	fn, err := cfg.LoadFunction("../../testdata/k8s_cve_2024_0793.go", "ComputeStabilizationWindow")
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/k8s_cve_2024_0793.go", "ComputeStabilizationWindow")
 	if err != nil {
 		t.Fatalf("failed to load function: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestVerifyK8sCVE(t *testing.T) {
 }
 
 func TestVerifyDockerIPAMLeak(t *testing.T) {
-	fn, err := cfg.LoadFunction("../../testdata/docker_ipam_leak.go", "CreateContainerEndpoint")
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/docker_ipam_leak.go", "CreateContainerEndpoint")
 	if err != nil {
 		t.Fatalf("failed to load function: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestVerifyDockerIPAMLeak(t *testing.T) {
 }
 
 func TestVerifyHelmUncheckedError(t *testing.T) {
-	fn, err := cfg.LoadFunction("../../testdata/helm_validator_unchecked_err.go", "DeployChartRelease")
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/helm_validator_unchecked_err.go", "DeployChartRelease")
 	if err != nil {
 		t.Fatalf("failed to load function: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestVerifyHelmUncheckedError(t *testing.T) {
 }
 
 func TestVerifyMinIOFallthrough(t *testing.T) {
-	fn, err := cfg.LoadFunction("../../testdata/minio_cve_fallthrough.go", "ValidateUploadRequest")
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/minio_cve_fallthrough.go", "ValidateUploadRequest")
 	if err != nil {
 		t.Fatalf("failed to load function: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestVerifyMinIOFallthrough(t *testing.T) {
 }
 
 func TestVerifySliceBounds(t *testing.T) {
-	fn, err := cfg.LoadFunction("../../testdata/candidate_defects.go", "ProcessBatchTasks")
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/candidate_defects.go", "ProcessBatchTasks")
 	if err != nil {
 		t.Fatalf("failed to load function: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestVerifySliceBounds(t *testing.T) {
 }
 
 func TestVerifyTypeAssertion(t *testing.T) {
-	fn, err := cfg.LoadFunction("../../testdata/candidate_defects.go", "DispatchEvent")
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/candidate_defects.go", "DispatchEvent")
 	if err != nil {
 		t.Fatalf("failed to load function: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestVerifyTypeAssertion(t *testing.T) {
 }
 
 func TestVerifyNilMapUpdate(t *testing.T) {
-	fn, err := cfg.LoadFunction("../../testdata/candidate_defects.go", "RecordMetrics")
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/candidate_defects.go", "RecordMetrics")
 	if err != nil {
 		t.Fatalf("failed to load function: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestVerifyNilMapUpdate(t *testing.T) {
 }
 
 func TestVerifyContextLeak(t *testing.T) {
-	fn, err := cfg.LoadFunction("../../testdata/candidate_defects.go", "FetchWithTimeout")
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/candidate_defects.go", "FetchWithTimeout")
 	if err != nil {
 		t.Fatalf("failed to load function: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestVerifyContextLeak(t *testing.T) {
 }
 
 func TestFrameworkContractsAndConstructors(t *testing.T) {
-	_, _, fnMap, err := cfg.LoadProject("../../testdata")
+	_, _, fnMap, err := cfg.LoadProject("../../testdata/fixtures")
 	if err != nil {
 		t.Fatalf("failed to load project: %v", err)
 	}

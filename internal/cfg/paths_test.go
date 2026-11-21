@@ -6,7 +6,7 @@ import (
 )
 
 func TestLoadAndHarvestPaths(t *testing.T) {
-	testFile, err := filepath.Abs("../../testdata/order_handler.go")
+	testFile, err := filepath.Abs("../../testdata/fixtures/order_handler.go")
 	if err != nil {
 		t.Fatalf("failed to resolve path: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestLoadAndHarvestPaths(t *testing.T) {
 }
 
 func TestInventoryLoopBounding(t *testing.T) {
-	testFile, err := filepath.Abs("../../testdata/inventory_checker.go")
+	testFile, err := filepath.Abs("../../testdata/fixtures/inventory_checker.go")
 	if err != nil {
 		t.Fatalf("failed to resolve path: %v", err)
 	}

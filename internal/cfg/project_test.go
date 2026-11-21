@@ -5,7 +5,7 @@ import (
 )
 
 func TestLoadProject(t *testing.T) {
-	manifest, _, fnMap, err := LoadProject("../../testdata")
+	manifest, _, fnMap, err := LoadProject("../../testdata/fixtures")
 	if err != nil {
 		t.Fatalf("failed to load project: %v", err)
 	}
