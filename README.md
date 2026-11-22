@@ -26,6 +26,45 @@ Blindspot’s long-term vision is an automated comprehension layer integrated in
 
 ---
 
+### The Theoretical Foundation: Why Blindspot Targets the 90%
+
+In theoretical computer science, **Rice's Theorem** proves that *any non-trivial semantic property of an arbitrary Turing-complete program is undecidable*. Attempting to build a universal verifier that proves 100% of arbitrary mathematical algorithms, compilers, or low-level byte parsers is mathematically impossible.
+
+However, real-world software engineering reveals a clear division:
+
+```
+┌────────────────────────────────────────────────────────┐
+│     90% of Real-World Code: Business Workflows         │
+│  • Control-Flow Dominant (Directed Acyclic Graphs)     │
+│  • Extended Finite State Automata (Decidable!)         │
+│  • Request Binding → Auth → Validation → DB → Response │
+│  👉 BLINDSPOT'S TARGET: ELIMINATING PR BOTTLENECKS     │
+└────────────────────────────────────────────────────────┘
+                           ▲
+                           │ Fundamental Theoretical Boundary
+                           ▼
+┌────────────────────────────────────────────────────────┐
+│    10% Algorithmic Kernels: Turing-Complete Depth      │
+│  • Computation-Dominant (Compilers, Gzip, Parsers)     │
+│  • Unbounded loops, pointer aliasing, buffer mutation  │
+│  • Subject to Halting Problem & Rice's Theorem         │
+└────────────────────────────────────────────────────────┘
+```
+
+1. **The 90% (Control-Flow Dominant Workflows):**
+   The vast majority of code reviewed in daily pull requests—HTTP/gRPC API handlers, CLI commands, background workers, and business logic—is **not** computing complex mathematical algorithms. It coordinates state transitions: validating inputs, checking permissions, querying databases, handling errors, and returning responses. Because these flows are essentially **Extended Finite State Automata (DAGs)**, their safety properties (nil dereferences, unhandled errors, missing rollbacks, branch fallthroughs) **are mathematically decidable**.
+
+2. **Eliminating the Code Review Bottleneck:**
+   Code generation has become frictionless with AI, but understanding, auditing, and reviewing code remains the primary bottleneck for engineering teams. Blindspot focuses squarely on this 90%—giving tech leads, security auditors, and developers immediate, visual proof of what an endpoint actually does, what inputs reach state mutations, and what edge cases were missed.
+
+3. **Beyond Logic (Day-to-Day Engineering Analysis):**
+   Because Blindspot analyzes the compiler SSA control-flow graph, it expands naturally to the common pitfalls engineers look for in daily PR reviews:
+   - **PR Diff Verification:** Isolating and proving only modified execution branches directly in GitHub/GitLab PRs.
+   - **Time Complexity & Algorithmic Growth:** Detecting accidental $O(N^2)$ nested loops or database queries inside loops (N+1 queries).
+   - **Resource & Transaction Leak Proofs:** Mathematically proving that all opened transactions, file handles, and context timeouts are guaranteed to be released on every possible error path.
+
+---
+
 ### Core Product Pillars
 
 * **Deterministic Truth, AI-Powered Clarity:** Formal SMT solvers guarantee that every rendered path is mathematically feasible. AI is never used to guess whether a path exists; it is only used to name, cluster, and explain what the formal methods extract.
@@ -125,7 +164,7 @@ blindspot analyze --file handler.go --func ProcessOrder --serve
   - Quick Command Palette (`Cmd+K` / `Ctrl+K`) for instant fuzzy search across routes, commands, and functions.
   - Dynamic graph switching without reloading the web application.
 
-#### 🔀 Phase 3: Automated PR Diff Verification (Current Focus)
+#### 🔀 Phase 3: Automated PR Diff Verification & Review Intelligence (Current Focus)
 - [ ] **Git Diff Intelligence (`blindspot diff` / `blindspot pr`):**
   - Compares working branch against `main` (or uncommitted staged changes).
   - Isolates modified functions and analyzes affected execution paths.
@@ -133,6 +172,9 @@ blindspot analyze --file handler.go --func ProcessOrder --serve
   - Highlights newly introduced defects (e.g. `+1 New Unchecked Error introduced at line 48`).
   - Verifies defect resolutions (`✅ Nil dereference resolved`).
   - Visual diff overlay on the React Flow execution spine (blue for added branches, grey for deleted).
+- [ ] **Time Complexity & Performance Smell Detection:**
+  - Identifies database queries or network mutations executed inside loops (N+1 query detection).
+  - Warns on unexpected algorithmic complexity shifts introduced in PR diffs.
 
 #### 🌐 Phase 4: Inter-Procedural Inlining & Pluggable Language Frontends
 - [ ] **Inter-Procedural Helper Inlining:** Automatically inlines 1-level private helper functions (`validateInput`, `checkPermissions`) into business milestones.
