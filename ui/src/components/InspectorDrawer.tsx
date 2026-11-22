@@ -604,20 +604,78 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                     <span style={{ fontSize: 12, fontWeight: 700, color: '#fecdd3' }}>
                       {issue.title}
                     </span>
-                    <span
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                      {issue.category && (
+                        <span
+                          style={{
+                            fontSize: 9,
+                            fontFamily: 'JetBrains Mono, monospace',
+                            fontWeight: 700,
+                            backgroundColor: 'rgba(56, 189, 248, 0.15)',
+                            color: '#38bdf8',
+                            padding: '1px 5px',
+                            borderRadius: 3,
+                          }}
+                        >
+                          {issue.category.toUpperCase()}
+                        </span>
+                      )}
+                      {issue.exposure && (
+                        <span
+                          style={{
+                            fontSize: 9,
+                            fontFamily: 'JetBrains Mono, monospace',
+                            fontWeight: 700,
+                            backgroundColor:
+                              issue.exposure === 'reachable'
+                                ? 'rgba(244, 63, 94, 0.2)'
+                                : 'rgba(245, 158, 11, 0.2)',
+                            color: issue.exposure === 'reachable' ? '#f43f5e' : '#f59e0b',
+                            padding: '1px 5px',
+                            borderRadius: 3,
+                          }}
+                        >
+                          {issue.exposure === 'unshielded_api' ? 'UNSHIELDED API' : issue.exposure.toUpperCase()}
+                        </span>
+                      )}
+                      <span
+                        style={{
+                          fontSize: 9,
+                          fontFamily: 'JetBrains Mono, monospace',
+                          fontWeight: 700,
+                          backgroundColor:
+                            issue.severity === 'critical'
+                              ? '#f43f5e'
+                              : issue.severity === 'high'
+                              ? '#ea580c'
+                              : issue.severity === 'warning'
+                              ? '#d97706'
+                              : '#64748b',
+                          color: '#fff',
+                          padding: '1px 5px',
+                          borderRadius: 3,
+                        }}
+                      >
+                        L{issue.line} · {issue.severity.toUpperCase()}
+                      </span>
+                    </div>
+                  </div>
+                  {issue.exposure_reason && (
+                    <div
                       style={{
-                        fontSize: 9,
-                        fontFamily: 'JetBrains Mono, monospace',
-                        fontWeight: 700,
-                        backgroundColor: '#f43f5e',
-                        color: '#fff',
-                        padding: '1px 5px',
-                        borderRadius: 3,
+                        fontSize: 10,
+                        color: '#fbbf24',
+                        backgroundColor: 'rgba(245, 158, 11, 0.1)',
+                        borderLeft: '2px solid #f59e0b',
+                        padding: '4px 8px',
+                        borderRadius: 2,
+                        marginBottom: 6,
+                        lineHeight: 1.3,
                       }}
                     >
-                      L{issue.line} · {issue.severity.toUpperCase()}
-                    </span>
-                  </div>
+                      {issue.exposure_reason}
+                    </div>
+                  )}
                   <div style={{ fontSize: 11, color: '#e2e8f0', marginBottom: 6, lineHeight: 1.4 }}>
                     {issue.description}
                   </div>

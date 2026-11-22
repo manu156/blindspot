@@ -40,20 +40,28 @@ export interface GuardCheckStep {
   code_lines: [number, number];
 }
 
+export type BlindspotCategory = 'crash' | 'resource_leak' | 'correctness' | 'logic_gap';
+export type BlindspotSeverity = 'critical' | 'high' | 'warning' | 'info';
+export type BlindspotConfidence = 'proven' | 'potential';
+export type BlindspotExposure = 'reachable' | 'unshielded_api' | 'internal';
+
 export interface BlindspotIssue {
   id: string;
+  category?: BlindspotCategory;
   type:
     | 'nil_dereference'
     | 'unchecked_error'
     | 'rollback_leak'
     | 'silent_fallthrough'
     | 'bounds_out_of_range'
-    | 'unsafe_type_assert'
+    | 'unsafe_type_assertion'
     | 'nil_map_write'
     | 'context_leak'
     | string;
-  confidence: 'proven' | 'potential';
-  severity: 'critical' | 'warning' | 'info';
+  confidence: BlindspotConfidence;
+  severity: BlindspotSeverity;
+  exposure?: BlindspotExposure;
+  exposure_reason?: string;
   title: string;
   description: string;
   line: number;
@@ -112,6 +120,8 @@ export interface BlindspotSummary {
   total: number;
   proven: number;
   potential: number;
+  reachable?: number;
+  unshielded?: number;
   top_issues?: BlindspotIssue[];
 }
 
