@@ -35,9 +35,22 @@ func checkBoundsOutOfRange(ctx context.Context, fn *ssa.Function, paths []cfg.Ex
 		}
 
 		for _, instr := range block.Instrs {
-			targetArr, targetIdx, line := extractIndexAccess(fn, instr)
+			targetArr, targetIdx, line, arrVal := extractIndexAccess(fn, instr)
 			if targetArr == "" || targetIdx == "" || line == 0 {
 				continue
+			}
+
+			// Inter-procedural summary check:
+			sumReg := GetActiveSummaryRegistry()
+			if sumReg != nil && arrVal != nil {
+				if knownLen, ok := sumReg.ResolveKnownSliceLen(fn, arrVal); ok {
+					if idxInt, err := strconv.Atoi(targetIdx); err == nil {
+						if idxInt >= 0 && idxInt < knownLen {
+							// Formally proven safe by inter-procedural summary!
+							continue
+						}
+					}
+				}
 			}
 
 			targetKey := fmt.Sprintf("%s[%s]:%d", targetArr, targetIdx, line)
@@ -86,10 +99,10 @@ func checkBoundsOutOfRange(ctx context.Context, fn *ssa.Function, paths []cfg.Ex
 	return issues
 }
 
-func extractIndexAccess(fn *ssa.Function, instr ssa.Instruction) (string, string, int) {
+func extractIndexAccess(fn *ssa.Function, instr ssa.Instruction) (string, string, int, ssa.Value) {
 	pos := instr.Pos()
 	if !pos.IsValid() {
-		return "", "", 0
+		return "", "", 0, nil
 	}
 	line := fn.Prog.Fset.Position(pos).Line
 
@@ -98,24 +111,24 @@ func extractIndexAccess(fn *ssa.Function, instr ssa.Instruction) (string, string
 		if isIndexable(v.X.Type()) {
 			arr := cfg.ResolveOperandName(v.X)
 			idx := resolveIndexString(v.Index)
-			return arr, idx, line
+			return arr, idx, line, v.X
 		}
 	case *ssa.Index:
 		if isIndexable(v.X.Type()) {
 			arr := cfg.ResolveOperandName(v.X)
 			idx := resolveIndexString(v.Index)
-			return arr, idx, line
+			return arr, idx, line, v.X
 		}
 	case *ssa.Lookup:
 		// Slices/strings lookup
 		if isIndexable(v.X.Type()) {
 			arr := cfg.ResolveOperandName(v.X)
 			idx := resolveIndexString(v.Index)
-			return arr, idx, line
+			return arr, idx, line, v.X
 		}
 	}
 
-	return "", "", 0
+	return "", "", 0, nil
 }
 
 func isIndexable(t types.Type) bool {

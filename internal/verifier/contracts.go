@@ -6,10 +6,12 @@ import (
 
 	"github.com/manu/blindspot/internal/cfg"
 	"github.com/manu/blindspot/internal/contracts"
+	"github.com/manu/blindspot/internal/summary"
 	"golang.org/x/tools/go/ssa"
 )
 
 var activeRegistry *contracts.Registry
+var activeSummaryRegistry *summary.SummaryRegistry
 
 // GetActiveRegistry returns the configured contract registry, lazily initializing with defaults if unset.
 func GetActiveRegistry() *contracts.Registry {
@@ -22,6 +24,16 @@ func GetActiveRegistry() *contracts.Registry {
 // SetActiveRegistry configures the active contract registry.
 func SetActiveRegistry(reg *contracts.Registry) {
 	activeRegistry = reg
+}
+
+// GetActiveSummaryRegistry returns the active inter-procedural summary registry.
+func GetActiveSummaryRegistry() *summary.SummaryRegistry {
+	return activeSummaryRegistry
+}
+
+// SetActiveSummaryRegistry sets the active inter-procedural summary registry.
+func SetActiveSummaryRegistry(reg *summary.SummaryRegistry) {
+	activeSummaryRegistry = reg
 }
 
 // ContainerRole defines whether a parameter is injected by an external runtime container.

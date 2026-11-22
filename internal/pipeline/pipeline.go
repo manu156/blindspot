@@ -11,6 +11,7 @@ import (
 	"github.com/manu/blindspot/internal/contracts"
 	"github.com/manu/blindspot/internal/llm"
 	"github.com/manu/blindspot/internal/smt"
+	"github.com/manu/blindspot/internal/summary"
 	"github.com/manu/blindspot/internal/verifier"
 	"golang.org/x/tools/go/ssa"
 )
@@ -52,6 +53,11 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	fn, err := cfg.LoadFunction(opts.FilePath, opts.FuncName)
 	if err != nil {
 		return nil, fmt.Errorf("phase 1 failed: %w", err)
+	}
+
+	if fn != nil && fn.Prog != nil {
+		sumReg := summary.BuildProjectSummaries(fn.Prog)
+		verifier.SetActiveSummaryRegistry(sumReg)
 	}
 
 	paths := cfg.HarvestPaths(fn)
@@ -223,9 +229,14 @@ func RunProject(ctx context.Context, opts ProjectOptions) (*ProjectResult, error
 		verifier.SetActiveRegistry(reg)
 	}
 
-	manifest, _, fnMap, err := cfg.LoadProject(opts.Dir)
+	manifest, prog, fnMap, err := cfg.LoadProject(opts.Dir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load project: %w", err)
+	}
+
+	if prog != nil {
+		sumReg := summary.BuildProjectSummaries(prog)
+		verifier.SetActiveSummaryRegistry(sumReg)
 	}
 
 	res := &ProjectResult{
