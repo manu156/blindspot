@@ -81,15 +81,19 @@ var analyzeCmd = &cobra.Command{
 		skipSMT, _ := cmd.Flags().GetBool("skip-smt")
 		serve, _ := cmd.Flags().GetBool("serve")
 		port, _ := cmd.Flags().GetInt("port")
+		mode, _ := cmd.Flags().GetString("mode")
+		exposureFilter, _ := cmd.Flags().GetString("exposure")
 
 		ctx := context.Background()
 		result, err := pipeline.Run(ctx, pipeline.Options{
-			FilePath:    file,
-			FuncName:    funcName,
-			Model:       model,
-			SkipLLM:     disableLLM,
-			SkipSMT:     skipSMT,
-			ProjectRoot: ".",
+			FilePath:       file,
+			FuncName:       funcName,
+			Model:          model,
+			SkipLLM:        disableLLM,
+			SkipSMT:        skipSMT,
+			ProjectRoot:    ".",
+			Mode:           mode,
+			ExposureFilter: exposureFilter,
 		})
 		if err != nil {
 			return err
@@ -163,6 +167,8 @@ func init() {
 	analyzeCmd.Flags().Bool("disable_llm", false, "Alias for --disable-llm")
 	analyzeCmd.Flags().Bool("skip-llm", false, "Alias for --disable-llm")
 	analyzeCmd.Flags().Bool("skip-smt", false, "Skip Z3 SMT pruning")
+	analyzeCmd.Flags().String("mode", "app", "Analysis mode: 'app' (default) or 'library'")
+	analyzeCmd.Flags().String("exposure", "all", "Filter reported issues by exposure: 'all', 'reachable', or 'unshielded'")
 	analyzeCmd.Flags().BoolP("serve", "s", false, "Start interactive web visualizer immediately after analysis")
 	analyzeCmd.Flags().IntP("port", "p", 8585, "Port for web visualizer (when --serve is used)")
 	analyzeCmd.MarkFlagRequired("file")

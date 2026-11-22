@@ -13,6 +13,7 @@ type Registry struct {
 	nonNilTypes       map[string]bool
 	handlerRules      []HandlerRule
 	injectedReceivers InjectedReceivers
+	analysisConfig    AnalysisConfig
 }
 
 // NewRegistry initializes an empty contract registry.
@@ -20,7 +21,50 @@ func NewRegistry() *Registry {
 	return &Registry{
 		frameworks:  make(map[string]*FrameworkConfig),
 		nonNilTypes: make(map[string]bool),
+		analysisConfig: AnalysisConfig{
+			Mode: "app",
+		},
 	}
+}
+
+// SetAnalysisConfig updates the analysis configuration.
+func (r *Registry) SetAnalysisConfig(cfg AnalysisConfig) {
+	r.analysisConfig = cfg
+	if r.analysisConfig.Mode == "" {
+		r.analysisConfig.Mode = "app"
+	}
+}
+
+// GetAnalysisMode returns the configured analysis mode ("app" or "library").
+func (r *Registry) GetAnalysisMode() string {
+	if r.analysisConfig.Mode == "" {
+		return "app"
+	}
+	return r.analysisConfig.Mode
+}
+
+// ShouldReportUnshieldedAPI returns whether unshielded API boundaries should be surfaced.
+func (r *Registry) ShouldReportUnshieldedAPI() bool {
+	if r.analysisConfig.Exposure.ReportUnshieldedAPI != nil {
+		return *r.analysisConfig.Exposure.ReportUnshieldedAPI
+	}
+	// By default in app mode, we report them with exposure unshielded_api unless suppressed
+	return true
+}
+
+// IsUnshieldedReceiverIgnored checks if a given receiver type matches an ignored pattern.
+func (r *Registry) IsUnshieldedReceiverIgnored(typeName string) bool {
+	for _, pattern := range r.analysisConfig.Exposure.IgnoreUnshieldedReceivers {
+		if strings.HasPrefix(pattern, "*") {
+			suffix := strings.TrimPrefix(pattern, "*")
+			if strings.HasSuffix(typeName, suffix) {
+				return true
+			}
+		} else if strings.EqualFold(pattern, typeName) {
+			return true
+		}
+	}
+	return false
 }
 
 // RegisterFramework registers a framework and all its contract rules.

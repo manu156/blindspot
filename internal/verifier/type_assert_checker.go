@@ -63,17 +63,22 @@ func checkUnsafeTypeAssertions(fn *ssa.Function, paths []cfg.ExecutionPath) []Is
 				pathIDs = append(pathIDs, p.ID)
 			}
 
+			exposure, exposureReason := ResolveIssueExposure(fn, ta.X, "unsafe_type_assertion")
+
 			issues = append(issues, Issue{
-				ID:          fmt.Sprintf("blindspot_typeassert_%d", line),
-				Type:        "unsafe_type_assertion",
-				Confidence:  ConfidenceProven,
-				Severity:    "high",
-				Title:       fmt.Sprintf("⚠️ Unsafe Type Assertion: %s.(%s)", targetName, assertedTypeName),
-				Description: fmt.Sprintf("Direct type assertion '%s.(%s)' at line %d does not use the comma-ok idiom ('val, ok := ...'). If '%s' dynamic interface type does not match %s at runtime, the program panics immediately with an interface conversion panic.", targetName, assertedTypeName, line, targetName, assertedTypeName),
-				Line:        line,
-				Target:      fmt.Sprintf("%s.(%s)", targetName, assertedTypeName),
-				Remediation: fmt.Sprintf("Use safe comma-ok assertion: if val, ok := %s.(%s); ok { ... } else { return ..., errors.New(\"invalid interface type\") }", targetName, assertedTypeName),
-				PathIDs:     pathIDs,
+				ID:             fmt.Sprintf("blindspot_typeassert_%d", line),
+				Category:       CategoryCrash,
+				Type:           "unsafe_type_assertion",
+				Confidence:     ConfidenceProven,
+				Severity:       SeverityHigh,
+				Exposure:       exposure,
+				ExposureReason: exposureReason,
+				Title:          fmt.Sprintf("⚠️ Unsafe Type Assertion: %s.(%s)", targetName, assertedTypeName),
+				Description:    fmt.Sprintf("Direct type assertion '%s.(%s)' at line %d does not use the comma-ok idiom ('val, ok := ...'). If '%s' dynamic interface type does not match %s at runtime, the program panics immediately with an interface conversion panic.", targetName, assertedTypeName, line, targetName, assertedTypeName),
+				Line:           line,
+				Target:         fmt.Sprintf("%s.(%s)", targetName, assertedTypeName),
+				Remediation:    fmt.Sprintf("Use safe comma-ok assertion: if val, ok := %s.(%s); ok { ... } else { return ..., errors.New(\"invalid interface type\") }", targetName, assertedTypeName),
+				PathIDs:        pathIDs,
 			})
 		}
 	}

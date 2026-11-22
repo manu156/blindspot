@@ -36,7 +36,7 @@ func checkNilDereferences(ctx context.Context, fn *ssa.Function, paths []cfg.Exe
 		}
 
 		for _, instr := range block.Instrs {
-			ptrName, line := extractPointerAccess(fn, instr)
+			ptrName, line, ptrVal := extractPointerAccess(fn, instr)
 			if ptrName == "" || line == 0 {
 				continue
 			}
@@ -73,18 +73,31 @@ func checkNilDereferences(ctx context.Context, fn *ssa.Function, paths []cfg.Exe
 
 			if len(vulnerablePaths) > 0 {
 				seenTargets[cleanTarget] = true
+				exposure, exposureReason := ResolveIssueExposure(fn, ptrVal, "nil_dereference")
+				sev := SeverityCritical
+				title := fmt.Sprintf("⚠️ Unhandled Nil Pointer: %s", cleanTarget)
+				if exposure == ExposureUnshieldedAPI {
+					sev = SeverityWarning
+					title = fmt.Sprintf("Unshielded Exported Parameter/Receiver: %s", cleanTarget)
+				} else if exposure == ExposureInternal {
+					sev = SeverityWarning
+				}
+
 				issues = append(issues, Issue{
-					ID:          fmt.Sprintf("blindspot_nil_%d", line),
-					Type:        "nil_dereference",
-					Confidence:  ConfidenceProven,
-					Severity:    "critical",
-					Title:       fmt.Sprintf("⚠️ Unhandled Nil Pointer: %s", cleanTarget),
-					Description: fmt.Sprintf("Pointer '%s' is dereferenced at line %d without a nil guard. Z3 formally proved an input exists where %s == nil reaches this line without failing any guard, causing a runtime panic.", cleanTarget, line, cleanTarget),
-					Line:        line,
-					Target:      cleanTarget,
-					Remediation: fmt.Sprintf("Add defensive guard at function entry: if %s == nil { return nil, errors.New(\"%s is required\") }", cleanTarget, cleanTarget),
-					MockPayload: triggeringPayload,
-					PathIDs:     vulnerablePaths,
+					ID:             fmt.Sprintf("blindspot_nil_%d", line),
+					Category:       CategoryCrash,
+					Type:           "nil_dereference",
+					Confidence:     ConfidenceProven,
+					Severity:       sev,
+					Exposure:       exposure,
+					ExposureReason: exposureReason,
+					Title:          title,
+					Description:    fmt.Sprintf("Pointer '%s' is dereferenced at line %d without a nil guard. Z3 formally proved an input exists where %s == nil reaches this line without failing any guard, causing a runtime panic.", cleanTarget, line, cleanTarget),
+					Line:           line,
+					Target:         cleanTarget,
+					Remediation:    fmt.Sprintf("Add defensive guard at function entry: if %s == nil { return nil, errors.New(\"%s is required\") }", cleanTarget, cleanTarget),
+					MockPayload:    triggeringPayload,
+					PathIDs:        vulnerablePaths,
 				})
 			}
 		}
@@ -93,60 +106,65 @@ func checkNilDereferences(ctx context.Context, fn *ssa.Function, paths []cfg.Exe
 	return issues
 }
 
-func extractPointerAccess(fn *ssa.Function, instr ssa.Instruction) (string, int) {
+func extractPointerAccess(fn *ssa.Function, instr ssa.Instruction) (string, int, ssa.Value) {
 	pos := instr.Pos()
 	if !pos.IsValid() {
-		return "", 0
+		return "", 0, nil
 	}
 	line := fn.Prog.Fset.Position(pos).Line
 
 	var target string
+	var targetVal ssa.Value
 	switch v := instr.(type) {
 	case *ssa.FieldAddr:
 		if isGuaranteedNonNull(fn, v.X) {
-			return "", 0
+			return "", 0, nil
 		}
 		// Alloc is stack-allocated memory (e.g. var x Struct), which is never nil
 		if _, isAlloc := v.X.(*ssa.Alloc); !isAlloc && isPointer(v.X.Type()) {
 			target = cfg.ResolveOperandName(v.X)
+			targetVal = v.X
 		}
 	case *ssa.Field:
 		if isGuaranteedNonNull(fn, v.X) {
-			return "", 0
+			return "", 0, nil
 		}
 		if isPointer(v.X.Type()) {
 			target = cfg.ResolveOperandName(v.X)
+			targetVal = v.X
 		}
 	case *ssa.UnOp:
 		// Only check explicit pointer dereferences (*ptr), not compiler SSA loads of struct fields or slice elements
 		if v.Op == token.MUL && isPointer(v.X.Type()) {
 			if isGuaranteedNonNull(fn, v.X) {
-				return "", 0
+				return "", 0, nil
 			}
 			if _, isFieldAddr := v.X.(*ssa.FieldAddr); !isFieldAddr {
 				if _, isIndexAddr := v.X.(*ssa.IndexAddr); !isIndexAddr {
 					if _, isAlloc := v.X.(*ssa.Alloc); !isAlloc {
 						target = cfg.ResolveOperandName(v.X)
+						targetVal = v.X
 					}
 				}
 			}
 		}
 	case *ssa.IndexAddr:
 		if isGuaranteedNonNull(fn, v.X) {
-			return "", 0
+			return "", 0, nil
 		}
 		// Slice indexing is checked by bounds checker; only check pointer-to-array
 		if ptr, ok := v.X.Type().Underlying().(*types.Pointer); ok {
 			if _, isArray := ptr.Elem().Underlying().(*types.Array); isArray {
 				target = cfg.ResolveOperandName(v.X)
+				targetVal = v.X
 			}
 		}
 	}
 
 	if target == "" || (strings.HasPrefix(target, "t") && !strings.Contains(target, ".")) {
-		return "", 0
+		return "", 0, nil
 	}
-	return target, line
+	return target, line, targetVal
 }
 
 func isPointer(t types.Type) bool {

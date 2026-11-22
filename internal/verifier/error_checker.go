@@ -77,17 +77,22 @@ func checkUncheckedErrors(fn *ssa.Function, paths []cfg.ExecutionPath) []Issue {
 
 			if len(vulnerablePaths) > 0 {
 				seenCalls[callKey] = true
+				exposure, exposureReason := ResolveIssueExposure(fn, nil, "unchecked_error")
+
 				issues = append(issues, Issue{
-					ID:          fmt.Sprintf("blindspot_err_%d", line),
-					Type:        "unchecked_error",
-					Confidence:  ConfidenceProven,
-					Severity:    "high",
-					Title:       fmt.Sprintf("⚠️ Unchecked Error: %s()", callName),
-					Description: fmt.Sprintf("Call to %s() at line %d returns an error, but the returned error is never checked before reaching a successful return.", callName, line),
-					Line:        line,
-					Target:      callName,
-					Remediation: fmt.Sprintf("Add check: if err != nil { return nil, fmt.Errorf(\"%s failed: %%w\", err) }", callName),
-					PathIDs:     vulnerablePaths,
+					ID:             fmt.Sprintf("blindspot_err_%d", line),
+					Category:       CategoryCorrectness,
+					Type:           "unchecked_error",
+					Confidence:     ConfidenceProven,
+					Severity:       SeverityHigh,
+					Exposure:       exposure,
+					ExposureReason: exposureReason,
+					Title:          fmt.Sprintf("⚠️ Unchecked Error: %s()", callName),
+					Description:    fmt.Sprintf("Call to %s() at line %d returns an error, but the returned error is never checked before reaching a successful return.", callName, line),
+					Line:           line,
+					Target:         callName,
+					Remediation:    fmt.Sprintf("Add check: if err != nil { return nil, fmt.Errorf(\"%s failed: %%w\", err) }", callName),
+					PathIDs:        vulnerablePaths,
 				})
 			}
 		}

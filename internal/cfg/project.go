@@ -32,10 +32,12 @@ type RouteInfo struct {
 
 // BlindspotSummary provides defect statistics for an entry point.
 type BlindspotSummary struct {
-	Total     int              `json:"total"`
-	Proven    int              `json:"proven"`
-	Potential int              `json:"potential"`
-	TopIssues []BlindspotIssue `json:"top_issues,omitempty"`
+	Total      int              `json:"total"`
+	Proven     int              `json:"proven"`
+	Potential  int              `json:"potential"`
+	Reachable  int              `json:"reachable"`
+	Unshielded int              `json:"unshielded"`
+	TopIssues  []BlindspotIssue `json:"top_issues,omitempty"`
 }
 
 // EntryPoint describes an inspected function and its classification.

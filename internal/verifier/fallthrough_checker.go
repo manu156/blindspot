@@ -60,16 +60,21 @@ func checkSilentFallthroughs(fn *ssa.Function, paths []cfg.ExecutionPath) []Issu
 			seenLocations[locKey] = true
 
 			condName := resolveConditionName(ifInstr.Cond)
+			exposure, exposureReason := ResolveIssueExposure(fn, nil, "silent_fallthrough")
+
 			issues = append(issues, Issue{
-				ID:          fmt.Sprintf("blindspot_fallthrough_%d", line),
-				Type:        "silent_fallthrough",
-				Confidence:  ConfidencePotential, // Tier 2: Collapsed by default
-				Severity:    "warning",
-				Title:       fmt.Sprintf("Potential Silent Fallthrough at L%d", line),
-				Description: fmt.Sprintf("Decision on '%s' at line %d handles one branch with computations, but the alternate branch falls through silently to normal execution without explicit assignments or verification.", condName, line),
-				Line:        line,
-				Target:      condName,
-				Remediation: "Verify whether the fallthrough branch is intentional (default behavior) or represents an unhandled domain case.",
+				ID:             fmt.Sprintf("blindspot_fallthrough_%d", line),
+				Category:       CategoryLogicGap,
+				Type:           "silent_fallthrough",
+				Confidence:     ConfidencePotential, // Tier 2: Collapsed by default
+				Severity:       SeverityWarning,
+				Exposure:       exposure,
+				ExposureReason: exposureReason,
+				Title:          fmt.Sprintf("Potential Silent Fallthrough at L%d", line),
+				Description:    fmt.Sprintf("Decision on '%s' at line %d handles one branch with computations, but the alternate branch falls through silently to normal execution without explicit assignments or verification.", condName, line),
+				Line:           line,
+				Target:         condName,
+				Remediation:    "Verify whether the fallthrough branch is intentional (default behavior) or represents an unhandled domain case.",
 			})
 		}
 	}

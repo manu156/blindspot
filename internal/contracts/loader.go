@@ -57,6 +57,7 @@ func LoadProjectContracts(projectRoot string) (*Registry, error) {
 	// 4. Register custom project contracts
 	if projConfig != nil {
 		registry.RegisterProjectContracts(projConfig.Contracts)
+		registry.SetAnalysisConfig(projConfig.Analysis)
 	}
 
 	return registry, nil

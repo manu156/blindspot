@@ -79,18 +79,27 @@ func checkBoundsOutOfRange(ctx context.Context, fn *ssa.Function, paths []cfg.Ex
 
 			if len(vulnerablePaths) > 0 {
 				seenTargets[targetKey] = true
+				exposure, exposureReason := ResolveIssueExposure(fn, arrVal, "bounds_out_of_range")
+				sev := SeverityCritical
+				if exposure == ExposureInternal {
+					sev = SeverityWarning
+				}
+
 				issues = append(issues, Issue{
-					ID:          fmt.Sprintf("blindspot_bounds_%d", line),
-					Type:        "bounds_out_of_range",
-					Confidence:  ConfidenceProven,
-					Severity:    "critical",
-					Title:       fmt.Sprintf("⚠️ Slice Index Out of Bounds: %s[%s]", targetArr, targetIdx),
-					Description: fmt.Sprintf("Accessing '%s[%s]' at line %d has no length guard. Z3 formally proved an input exists where len(%s) <= %s, causing a runtime index out of range panic.", targetArr, targetIdx, line, targetArr, targetIdx),
-					Line:        line,
-					Target:      fmt.Sprintf("%s[%s]", targetArr, targetIdx),
-					Remediation: fmt.Sprintf("Add defensive bounds guard: if len(%s) <= %s { return ..., errors.New(\"index out of range\") }", targetArr, targetIdx),
-					MockPayload: triggeringPayload,
-					PathIDs:     vulnerablePaths,
+					ID:             fmt.Sprintf("blindspot_bounds_%d", line),
+					Category:       CategoryCrash,
+					Type:           "bounds_out_of_range",
+					Confidence:     ConfidenceProven,
+					Severity:       sev,
+					Exposure:       exposure,
+					ExposureReason: exposureReason,
+					Title:          fmt.Sprintf("⚠️ Slice Index Out of Bounds: %s[%s]", targetArr, targetIdx),
+					Description:    fmt.Sprintf("Accessing '%s[%s]' at line %d has no length guard. Z3 formally proved an input exists where len(%s) <= %s, causing a runtime index out of range panic.", targetArr, targetIdx, line, targetArr, targetIdx),
+					Line:           line,
+					Target:         fmt.Sprintf("%s[%s]", targetArr, targetIdx),
+					Remediation:    fmt.Sprintf("Add defensive bounds guard: if len(%s) <= %s { return ..., errors.New(\"index out of range\") }", targetArr, targetIdx),
+					MockPayload:    triggeringPayload,
+					PathIDs:        vulnerablePaths,
 				})
 			}
 		}

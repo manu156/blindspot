@@ -39,6 +39,26 @@ type GuardCheckStep struct {
 	CodeLines   [2]int `json:"code_lines"`
 }
 
+// BlindspotCategory defines high-level defect domain.
+type BlindspotCategory string
+
+const (
+	CategoryCrash        BlindspotCategory = "crash"
+	CategoryResourceLeak BlindspotCategory = "resource_leak"
+	CategoryCorrectness  BlindspotCategory = "correctness"
+	CategoryLogicGap     BlindspotCategory = "logic_gap"
+)
+
+// BlindspotSeverity defines the impact / blast radius of the defect.
+type BlindspotSeverity string
+
+const (
+	SeverityCritical BlindspotSeverity = "critical"
+	SeverityHigh     BlindspotSeverity = "high"
+	SeverityWarning  BlindspotSeverity = "warning"
+	SeverityInfo     BlindspotSeverity = "info"
+)
+
 // BlindspotConfidence distinguishes formally proven issues from potential/unconfirmed edge cases.
 type BlindspotConfidence string
 
@@ -47,20 +67,32 @@ const (
 	ConfidencePotential BlindspotConfidence = "potential" // Heuristic / potential edge case (collapsed by default)
 )
 
+// BlindspotExposure defines the reachability and scope of the defect.
+type BlindspotExposure string
+
+const (
+	ExposureReachable     BlindspotExposure = "reachable"      // In-tree call site or entry point can trigger this
+	ExposureUnshieldedAPI BlindspotExposure = "unshielded_api" // Exported boundary; safe in-tree, exploitable externally
+	ExposureInternal      BlindspotExposure = "internal"       // Unexported private helper
+)
+
 // BlindspotIssue represents an unhandled, missing, or bypassed branch condition.
 type BlindspotIssue struct {
-	ID          string              `json:"id"`
-	Type        string              `json:"type"`       // "nil_dereference", "unchecked_error", "rollback_leak", "silent_fallthrough"
-	Confidence  BlindspotConfidence `json:"confidence"` // "proven" vs "potential"
-	Severity    string              `json:"severity"`   // "critical", "warning", "info"
-	Title       string              `json:"title"`
-	Description string              `json:"description"`
-	Line        int                 `json:"line"`
-	Target      string              `json:"target,omitempty"`
-	Remediation string              `json:"remediation,omitempty"`
-	MockPayload map[string]any      `json:"mock_payload,omitempty"`
-	PathIDs     []string            `json:"path_ids,omitempty"`
-	NodeID      string              `json:"node_id,omitempty"`
+	ID             string              `json:"id"`
+	Category       BlindspotCategory   `json:"category"`
+	Type           string              `json:"type"`       // "nil_dereference", "unchecked_error", "rollback_leak", "silent_fallthrough"
+	Confidence     BlindspotConfidence `json:"confidence"` // "proven" vs "potential"
+	Severity       BlindspotSeverity   `json:"severity"`   // "critical", "high", "warning", "info"
+	Exposure       BlindspotExposure   `json:"exposure"`   // "reachable", "unshielded_api", "internal"
+	ExposureReason string              `json:"exposure_reason,omitempty"`
+	Title          string              `json:"title"`
+	Description    string              `json:"description"`
+	Line           int                 `json:"line"`
+	Target         string              `json:"target,omitempty"`
+	Remediation    string              `json:"remediation,omitempty"`
+	MockPayload    map[string]any      `json:"mock_payload,omitempty"`
+	PathIDs        []string            `json:"path_ids,omitempty"`
+	NodeID         string              `json:"node_id,omitempty"`
 }
 
 // Milestone is a node in the execution graph.

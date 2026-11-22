@@ -88,18 +88,22 @@ func checkRollbackLeaks(fn *ssa.Function, paths []cfg.ExecutionPath) []Issue {
 						continue
 					}
 					seenLeaks[leakKey] = true
+					exposure, exposureReason := ResolveIssueExposure(fn, nil, "rollback_leak")
 
 					issues = append(issues, Issue{
-						ID:          fmt.Sprintf("blindspot_rollback_%d", mutation.Line),
-						Type:        "rollback_leak",
-						Confidence:  ConfidenceProven,
-						Severity:    "high",
-						Title:       fmt.Sprintf("⚠️ Uncompensated Side Effect: %s()", mutation.Name),
-						Description: fmt.Sprintf("State mutation '%s()' was executed at line %d, but if a subsequent failure occurs, no compensating rollback (%s) is invoked before returning error.", mutation.Name, mutation.Line, strings.Join(mutation.Compensations, "/")),
-						Line:        mutation.Line,
-						Target:      mutation.Name,
-						Remediation: fmt.Sprintf("Add rollback handler: on subsequent failure after %s(), invoke compensating rollback before returning.", mutation.Name),
-						PathIDs:     []string{path.ID},
+						ID:             fmt.Sprintf("blindspot_rollback_%d", mutation.Line),
+						Category:       CategoryResourceLeak,
+						Type:           "rollback_leak",
+						Confidence:     ConfidenceProven,
+						Severity:       SeverityHigh,
+						Exposure:       exposure,
+						ExposureReason: exposureReason,
+						Title:          fmt.Sprintf("⚠️ Uncompensated Side Effect: %s()", mutation.Name),
+						Description:    fmt.Sprintf("State mutation '%s()' was executed at line %d, but if a subsequent failure occurs, no compensating rollback (%s) is invoked before returning error.", mutation.Name, mutation.Line, strings.Join(mutation.Compensations, "/")),
+						Line:           mutation.Line,
+						Target:         mutation.Name,
+						Remediation:    fmt.Sprintf("Add rollback handler: on subsequent failure after %s(), invoke compensating rollback before returning.", mutation.Name),
+						PathIDs:        []string{path.ID},
 					})
 				}
 			}

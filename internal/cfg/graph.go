@@ -771,6 +771,10 @@ func InjectBlindspots(graph *MilestoneGraph, issues []BlindspotIssue) {
 				if mockInput == nil {
 					mockInput = make(map[string]any)
 				}
+				edgeLabel := "⚠️ unhandled"
+				if issue.Exposure == ExposureUnshieldedAPI {
+					edgeLabel = "ℹ️ unshielded API"
+				}
 				ghostNode := Milestone{
 					ID:          ghostID,
 					Label:       issue.Title,
@@ -785,7 +789,7 @@ func InjectBlindspots(graph *MilestoneGraph, issues []BlindspotIssue) {
 				graph.Edges = append(graph.Edges, MilestoneEdge{
 					From:     targetM.ID,
 					To:       ghostID,
-					Label:    "⚠️ unhandled",
+					Label:    edgeLabel,
 					EdgeType: "ghost",
 				})
 			}

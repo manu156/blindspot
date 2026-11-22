@@ -37,12 +37,17 @@ func VerifyFunction(ctx context.Context, fn *ssa.Function, paths []cfg.Execution
 	// 8. Potential / Unsure Silent Fallthrough Checker (Tier 2: Collapsed by Default)
 	result.Issues = append(result.Issues, checkSilentFallthroughs(fn, paths)...)
 
-	// Count proven vs potential
+	// Count proven vs potential and exposure stats
 	for _, issue := range result.Issues {
 		if issue.Confidence == ConfidenceProven {
 			result.Proven++
 		} else {
 			result.Potential++
+		}
+		if issue.Exposure == ExposureReachable {
+			result.Reachable++
+		} else if issue.Exposure == ExposureUnshieldedAPI {
+			result.UnshieldedAPI++
 		}
 	}
 	result.Total = len(result.Issues)

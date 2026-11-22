@@ -96,17 +96,22 @@ func checkContextLeaks(fn *ssa.Function, paths []cfg.ExecutionPath) []Issue {
 
 			if len(vulnerablePaths) > 0 {
 				seenLocations[locKey] = true
+				exposure, exposureReason := ResolveIssueExposure(fn, cancelVal, "context_leak")
+
 				issues = append(issues, Issue{
-					ID:          fmt.Sprintf("blindspot_context_leak_%d", line),
-					Type:        "context_leak",
-					Confidence:  ConfidenceProven,
-					Severity:    "high",
-					Title:       fmt.Sprintf("⚠️ Context Cancel Leak: context.%s()", name),
-					Description: fmt.Sprintf("Context created with 'context.%s()' at line %d, but cancel() is not deferred ('defer cancel()'). Early return or error paths exit without invoking cancel(), leaking background timers and goroutines.", name, line),
-					Line:        line,
-					Target:      fmt.Sprintf("context.%s", name),
-					Remediation: "Add immediately after context creation: defer cancel()",
-					PathIDs:     vulnerablePaths,
+					ID:             fmt.Sprintf("blindspot_context_leak_%d", line),
+					Category:       CategoryResourceLeak,
+					Type:           "context_leak",
+					Confidence:     ConfidenceProven,
+					Severity:       SeverityHigh,
+					Exposure:       exposure,
+					ExposureReason: exposureReason,
+					Title:          fmt.Sprintf("⚠️ Context Cancel Leak: context.%s()", name),
+					Description:    fmt.Sprintf("Context created with 'context.%s()' at line %d, but cancel() is not deferred ('defer cancel()'). Early return or error paths exit without invoking cancel(), leaking background timers and goroutines.", name, line),
+					Line:           line,
+					Target:         fmt.Sprintf("context.%s", name),
+					Remediation:    "Add immediately after context creation: defer cancel()",
+					PathIDs:        vulnerablePaths,
 				})
 			}
 		}

@@ -84,18 +84,27 @@ func checkNilMapUpdates(ctx context.Context, fn *ssa.Function, paths []cfg.Execu
 			if len(vulnerablePaths) > 0 {
 				seenTargets[locKey] = true
 				cleanTarget := strings.TrimPrefix(mapName, "*")
+				exposure, exposureReason := ResolveIssueExposure(fn, mapUp.Map, "nil_map_write")
+				sev := SeverityCritical
+				if exposure == ExposureInternal {
+					sev = SeverityWarning
+				}
+
 				issues = append(issues, Issue{
-					ID:          fmt.Sprintf("blindspot_nil_map_%d", line),
-					Type:        "nil_map_write",
-					Confidence:  ConfidenceProven,
-					Severity:    "critical",
-					Title:       fmt.Sprintf("⚠️ Nil Map Assignment: %s", cleanTarget),
-					Description: fmt.Sprintf("Writing to map '%s' at line %d without checking if '%s == nil' or initializing with make(). Writing to a nil map triggers a fatal runtime panic in Go.", cleanTarget, line, cleanTarget),
-					Line:        line,
-					Target:      cleanTarget,
-					Remediation: fmt.Sprintf("Initialize map before writing: if %s == nil { %s = make(map[...]) }", cleanTarget, cleanTarget),
-					MockPayload: triggeringPayload,
-					PathIDs:     vulnerablePaths,
+					ID:             fmt.Sprintf("blindspot_nil_map_%d", line),
+					Category:       CategoryCrash,
+					Type:           "nil_map_write",
+					Confidence:     ConfidenceProven,
+					Severity:       sev,
+					Exposure:       exposure,
+					ExposureReason: exposureReason,
+					Title:          fmt.Sprintf("⚠️ Nil Map Assignment: %s", cleanTarget),
+					Description:    fmt.Sprintf("Writing to map '%s' at line %d without checking if '%s == nil' or initializing with make(). Writing to a nil map triggers a fatal runtime panic in Go.", cleanTarget, line, cleanTarget),
+					Line:           line,
+					Target:         cleanTarget,
+					Remediation:    fmt.Sprintf("Initialize map before writing: if %s == nil { %s = make(map[...]) }", cleanTarget, cleanTarget),
+					MockPayload:    triggeringPayload,
+					PathIDs:        vulnerablePaths,
 				})
 			}
 		}

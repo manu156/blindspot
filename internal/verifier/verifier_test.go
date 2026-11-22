@@ -266,3 +266,63 @@ func TestFrameworkContractsAndConstructors(t *testing.T) {
 		}
 	}
 }
+
+func TestDefectClassificationDimensions(t *testing.T) {
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/blindspot_cases.go", "ProcessAccountCheckout")
+	if err != nil {
+		t.Fatalf("failed to load function: %v", err)
+	}
+
+	paths := cfg.HarvestPaths(fn)
+	result := VerifyFunction(context.Background(), fn, paths)
+	if result == nil || len(result.Issues) == 0 {
+		t.Fatal("expected issues with dimensions")
+	}
+
+	for _, issue := range result.Issues {
+		if issue.Category == "" {
+			t.Errorf("issue %s has empty category", issue.ID)
+		}
+		if issue.Severity == "" {
+			t.Errorf("issue %s has empty severity", issue.ID)
+		}
+		if issue.Confidence == "" {
+			t.Errorf("issue %s has empty confidence", issue.ID)
+		}
+		if issue.Exposure == "" {
+			t.Errorf("issue %s has empty exposure", issue.ID)
+		}
+		t.Logf("Issue %s: category=%s type=%s severity=%s confidence=%s exposure=%s",
+			issue.ID, issue.Category, issue.Type, issue.Severity, issue.Confidence, issue.Exposure)
+	}
+}
+
+func TestExposureResolution(t *testing.T) {
+	fn, err := cfg.LoadFunction("../../testdata/repos/answer/internal/schema/tag_schema.go", "Check")
+	if err != nil {
+		t.Fatalf("failed to load function: %v", err)
+	}
+
+	paths := cfg.HarvestPaths(fn)
+	result := VerifyFunction(context.Background(), fn, paths)
+	if result == nil {
+		t.Fatal("expected result")
+	}
+
+	if result.UnshieldedAPI == 0 {
+		t.Errorf("expected at least 1 unshielded_api issue, got %d", result.UnshieldedAPI)
+	}
+	for _, issue := range result.Issues {
+		if issue.Exposure != ExposureUnshieldedAPI {
+			t.Errorf("expected ExposureUnshieldedAPI, got %s", issue.Exposure)
+		}
+		if issue.Category != CategoryCrash {
+			t.Errorf("expected CategoryCrash, got %s", issue.Category)
+		}
+		if issue.ExposureReason == "" {
+			t.Errorf("expected non-empty ExposureReason")
+		}
+		t.Logf("Verified Unshielded API issue: %s, reason=%s", issue.Title, issue.ExposureReason)
+	}
+}
+

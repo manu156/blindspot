@@ -27,6 +27,19 @@ type ProjectConfig struct {
 	Name       string           `yaml:"name"`
 	Frameworks []string         `yaml:"frameworks"`
 	Contracts  ProjectContracts `yaml:"contracts"`
+	Analysis   AnalysisConfig   `yaml:"analysis"`
+}
+
+// AnalysisConfig defines analysis mode and exposure reporting preferences.
+type AnalysisConfig struct {
+	Mode     string         `yaml:"mode"` // "app" (default) or "library"
+	Exposure ExposureConfig `yaml:"exposure"`
+}
+
+// ExposureConfig controls how unshielded API and exposure levels are reported.
+type ExposureConfig struct {
+	ReportUnshieldedAPI       *bool    `yaml:"report_unshielded_api"`
+	IgnoreUnshieldedReceivers []string `yaml:"ignore_unshielded_receivers"` // e.g. ["*Req", "*DTO"]
 }
 
 // ProjectContracts defines custom invariants declared by a project.

@@ -26,12 +26,14 @@ type Result struct {
 
 // Options configures the pipeline run.
 type Options struct {
-	FilePath    string
-	FuncName    string
-	Model       string
-	SkipLLM     bool
-	SkipSMT     bool
-	ProjectRoot string
+	FilePath       string
+	FuncName       string
+	Model          string
+	SkipLLM        bool
+	SkipSMT        bool
+	ProjectRoot    string
+	Mode           string
+	ExposureFilter string
 }
 
 // Run executes the full analysis pipeline.
@@ -111,10 +113,20 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	// Phase 2.5: Formal Blindspot Verification (SMT Proofs + Defect Detection)
 	fmt.Println("🛡️ Phase 2.5: Formal Blindspot verification...")
 	vResult := verifier.VerifyFunction(ctx, fn, analysis.Paths)
-	fmt.Printf("   Discovered %d blindspots (%d formally proven, %d potential)\n", vResult.Total, vResult.Proven, vResult.Potential)
+	fmt.Printf("   Discovered %d blindspots (%d formally proven, %d potential | %d reachable, %d unshielded API)\n",
+		vResult.Total, vResult.Proven, vResult.Potential, vResult.Reachable, vResult.UnshieldedAPI)
 
 	var cfgIssues []cfg.BlindspotIssue
+	reg := verifier.GetActiveRegistry()
 	for _, issue := range vResult.Issues {
+		if opts.ExposureFilter != "" && opts.ExposureFilter != "all" {
+			if string(issue.Exposure) != opts.ExposureFilter && !(opts.ExposureFilter == "unshielded" && issue.Exposure == verifier.ExposureUnshieldedAPI) {
+				continue
+			}
+		}
+		if issue.Exposure == verifier.ExposureUnshieldedAPI && reg != nil && !reg.ShouldReportUnshieldedAPI() {
+			continue
+		}
 		cfgIssues = append(cfgIssues, issue.ToCFG())
 	}
 	result.Blindspots = cfgIssues
@@ -276,11 +288,18 @@ func RunProject(ctx context.Context, opts ProjectOptions) (*ProjectResult, error
 
 		proven := 0
 		potential := 0
+		reachable := 0
+		unshielded := 0
 		for _, b := range fnRes.Blindspots {
 			if b.Confidence == cfg.ConfidenceProven {
 				proven++
 			} else {
 				potential++
+			}
+			if b.Exposure == cfg.ExposureReachable {
+				reachable++
+			} else if b.Exposure == cfg.ExposureUnshieldedAPI {
+				unshielded++
 			}
 		}
 
@@ -289,13 +308,15 @@ func RunProject(ctx context.Context, opts ProjectOptions) (*ProjectResult, error
 			topIssues = make([]cfg.BlindspotIssue, 0)
 		}
 		ep.Blindspots = &cfg.BlindspotSummary{
-			Total:     len(fnRes.Blindspots),
-			Proven:    proven,
-			Potential: potential,
-			TopIssues: topIssues,
+			Total:      len(fnRes.Blindspots),
+			Proven:     proven,
+			Potential:  potential,
+			Reachable:  reachable,
+			Unshielded: unshielded,
+			TopIssues:  topIssues,
 		}
 
-		if proven > 0 {
+		if reachable > 0 {
 			manifest.Stats.VulnerableCount++
 		}
 	}
