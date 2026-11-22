@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/manu/blindspot/internal/cfg"
+	"github.com/manu/blindspot/internal/contracts"
 	"github.com/manu/blindspot/internal/llm"
 	"github.com/manu/blindspot/internal/smt"
 	"github.com/manu/blindspot/internal/verifier"
@@ -34,6 +36,15 @@ type Options struct {
 // Run executes the full analysis pipeline.
 func Run(ctx context.Context, opts Options) (*Result, error) {
 	result := &Result{}
+
+	// Load project contracts if configured
+	projDir := opts.ProjectRoot
+	if projDir == "" && opts.FilePath != "" {
+		projDir = filepath.Dir(opts.FilePath)
+	}
+	if reg, err := contracts.LoadProjectContracts(projDir); err == nil && reg != nil {
+		verifier.SetActiveRegistry(reg)
+	}
 
 	// Phase 1: CFG & Path Harvesting
 	fmt.Printf("🔍 Phase 1: Analyzing %s::%s...\n", opts.FilePath, opts.FuncName)
@@ -208,6 +219,10 @@ func RunFunction(ctx context.Context, fn *ssa.Function, opts Options) (*Result, 
 
 // RunProject scans a project directory, classifies all entry points, and verifies them.
 func RunProject(ctx context.Context, opts ProjectOptions) (*ProjectResult, error) {
+	if reg, err := contracts.LoadProjectContracts(opts.Dir); err == nil && reg != nil {
+		verifier.SetActiveRegistry(reg)
+	}
+
 	manifest, _, fnMap, err := cfg.LoadProject(opts.Dir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load project: %w", err)

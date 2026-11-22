@@ -63,6 +63,26 @@ However, real-world software engineering reveals a clear division:
    - **Time Complexity & Algorithmic Growth:** Detecting accidental $O(N^2)$ nested loops or database queries inside loops (N+1 queries).
    - **Resource & Transaction Leak Proofs:** Mathematically proving that all opened transactions, file handles, and context timeouts are guaranteed to be released on every possible error path.
 
+> [!WARNING]
+> **Architecture & Scope Note: Dynamic Loops & Path Exploration Limits**
+> 
+> * **Dynamic Loop Handling (Bounded Model Checking, $k=1$):**
+>   Loops with statically known constant bounds are unrolled. For dynamic, runtime-dependent loops (`for rows.Next()`, `for _, x := range req.Items`, `for !done`), Blindspot partitions execution into bounded representative paths:
+>   - **$k=0$ (Bypass Path):** Evaluates the 0-iteration case (empty collection / no rows). Catches bugs where downstream code assumes the loop ran at least once (e.g. index out-of-range on `results[0]`).
+>   - **$k=1$ (Sample Iteration):** Evaluates a single iteration with a symbolic element. Catches element nil dereferences, unhandled type assertions, and inner-loop error returns.
+>   - **Inner Early Exits:** Verifies that any `break` or `return err` inside a loop does not leak transactions, contexts, or mutex locks.
+> 
+> * **Path Explosion Safeguard (`maxPathsPerFunction = 128`):**
+>   In massive functions or complex routers with dozens of sequential `if` conditions, theoretical paths grow exponentially ($2^N$). To prevent Out-Of-Memory (OOM) crashes and guarantee sub-second verification in daily PR reviews, Blindspot caps path harvesting at **128 representative execution paths per function**.
+> 
+> * **Known Boundaries:**
+>   Blindspot does not attempt full inductive loop invariants (Dafny/Coq-style) or unbounded SMT quantifiers (`forall`/`exists`), which require human annotations or trigger solver timeouts. Inductive bugs requiring $N \ge 2$ iterations (e.g. accumulator overflow, duplicate key collisions across multiple iterations) are outside the current MVP scope.
+> 
+> * **TODO / Future Exploration:**
+>   - Configurable path thresholds per project in `.blindspot.yaml`.
+>   - Evaluate state havocing (over-approximating mutated loop state with unconstrained exit symbols).
+>   - Implement lightweight loop summarization designed specifically for PR review diffs without complex formal annotations.
+
 ---
 
 ### Core Product Pillars

@@ -1,0 +1,16 @@
+name: cobra
+package: "github.com/spf13/cobra"
+description: "Cobra CLI command contracts"
+
+injected_parameters:
+  - type: "*github.com/spf13/cobra.Command"
+    description: "Cobra Command pointer passed to Run / RunE"
+  - type: "[]string"
+    description: "CLI arguments slice"
+
+handlers:
+  - description: "Cobra command Run/RunE signature"
+    params:
+      - "*github.com/spf13/cobra.Command"
+      - "[]string"
+    receiver_non_nil: true

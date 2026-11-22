@@ -187,11 +187,27 @@ func ResolveOperandName(v ssa.Value) string {
 	return resolveOperandName(v)
 }
 
-// resolveOperandName traces an SSA value back to a meaningful source-level name.
+const maxOperandResolveDepth = 10
+
+// resolveOperandName traces an SSA value back to a meaningful source-level name with cycle protection.
 func resolveOperandName(v ssa.Value) string {
+	return resolveOperandNameInternal(v, 0, make(map[ssa.Value]bool))
+}
+
+func resolveOperandNameInternal(v ssa.Value, depth int, visited map[ssa.Value]bool) string {
 	if v == nil {
 		return "nil"
 	}
+
+	if depth > maxOperandResolveDepth || visited[v] {
+		if v.Name() != "" {
+			return v.Name()
+		}
+		return v.String()
+	}
+
+	visited[v] = true
+	defer delete(visited, v)
 
 	switch val := v.(type) {
 	case *ssa.Parameter:
@@ -210,7 +226,7 @@ func resolveOperandName(v ssa.Value) string {
 		}
 		return val.Value.ExactString()
 	case *ssa.FieldAddr:
-		base := resolveOperandName(val.X)
+		base := resolveOperandNameInternal(val.X, depth+1, visited)
 		if st, ok := deref(val.X.Type()).Underlying().(*types.Struct); ok {
 			if val.Field < st.NumFields() {
 				return base + "." + st.Field(val.Field).Name()
@@ -218,7 +234,7 @@ func resolveOperandName(v ssa.Value) string {
 		}
 		return fmt.Sprintf("%s.field_%d", base, val.Field)
 	case *ssa.Field:
-		base := resolveOperandName(val.X)
+		base := resolveOperandNameInternal(val.X, depth+1, visited)
 		if st, ok := deref(val.X.Type()).Underlying().(*types.Struct); ok {
 			if val.Field < st.NumFields() {
 				return base + "." + st.Field(val.Field).Name()
@@ -238,36 +254,42 @@ func resolveOperandName(v ssa.Value) string {
 			}
 		}
 		return val.Name()
+	case *ssa.MakeSlice:
+		if sl, ok := val.Type().Underlying().(*types.Slice); ok {
+			elemName := simplifyTypeName(sl.Elem().String())
+			return fmt.Sprintf("make([]%s, ...)", elemName)
+		}
+		return val.Name()
 	case *ssa.UnOp:
 		if val.Op == token.MUL { // pointer dereference (*x)
-			return resolveOperandName(val.X)
+			return resolveOperandNameInternal(val.X, depth+1, visited)
 		}
 		return val.String()
 	case *ssa.ChangeType:
-		return resolveOperandName(val.X)
+		return resolveOperandNameInternal(val.X, depth+1, visited)
 	case *ssa.ChangeInterface:
-		return resolveOperandName(val.X)
+		return resolveOperandNameInternal(val.X, depth+1, visited)
 	case *ssa.MakeInterface:
-		return resolveOperandName(val.X)
+		return resolveOperandNameInternal(val.X, depth+1, visited)
 	case *ssa.Convert:
-		return resolveOperandName(val.X)
+		return resolveOperandNameInternal(val.X, depth+1, visited)
 	case *ssa.IndexAddr:
-		return fmt.Sprintf("%s[%s]", resolveOperandName(val.X), resolveOperandName(val.Index))
+		return fmt.Sprintf("%s[%s]", resolveOperandNameInternal(val.X, depth+1, visited), resolveOperandNameInternal(val.Index, depth+1, visited))
 	case *ssa.Call:
 		return formatCall(val)
 	case *ssa.Phi:
 		// Use the first non-temporary edge name
 		for _, edge := range val.Edges {
-			name := resolveOperandName(edge)
+			name := resolveOperandNameInternal(edge, depth+1, visited)
 			if name != "" && !strings.HasPrefix(name, "t") {
 				return name
 			}
 		}
 		return val.Name()
 	case *ssa.Extract:
-		return fmt.Sprintf("%s#%d", resolveOperandName(val.Tuple), val.Index)
+		return fmt.Sprintf("%s#%d", resolveOperandNameInternal(val.Tuple, depth+1, visited), val.Index)
 	case *ssa.Lookup:
-		return fmt.Sprintf("%s[%s]", resolveOperandName(val.X), resolveOperandName(val.Index))
+		return fmt.Sprintf("%s[%s]", resolveOperandNameInternal(val.X, depth+1, visited), resolveOperandNameInternal(val.Index, depth+1, visited))
 	default:
 		// For SSA temporaries, return the name
 		if v.Name() != "" {

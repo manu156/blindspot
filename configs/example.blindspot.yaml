@@ -1,0 +1,17 @@
+# Example .blindspot.yaml project configuration
+name: my-project
+
+# Active frameworks (built-in options: gin, net_http, cobra)
+frameworks:
+  - gin
+
+contracts:
+  # Types guaranteed non-nil by project convention
+  non_nil_types:
+    - "context.Context"
+
+  # Struct receivers managed by dependency injection (Wire, Dig, Fx)
+  injected_receivers:
+    packages:
+      - "github.com/myorg/myproject/internal/controller"
+      - "github.com/myorg/myproject/internal/service/*"

@@ -1,0 +1,17 @@
+name: gin
+package: "github.com/gin-gonic/gin"
+description: "Gin Web Framework runtime contracts"
+
+# Parameters guaranteed non-nil by the framework runtime
+injected_parameters:
+  - type: "*github.com/gin-gonic/gin.Context"
+    description: "Gin HTTP request context injected into handlers and middleware"
+  - type: "github.com/gin-gonic/gin.Context"
+    description: "Gin Context value type"
+
+# Function signatures recognized as framework entry points
+handlers:
+  - description: "Gin route handler function or controller method"
+    params:
+      - "*github.com/gin-gonic/gin.Context"
+    receiver_non_nil: true

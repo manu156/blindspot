@@ -1,0 +1,236 @@
+package contracts
+
+import (
+	"go/types"
+	"strings"
+
+	"golang.org/x/tools/go/ssa"
+)
+
+// Registry manages active framework and project contracts for verification.
+type Registry struct {
+	frameworks        map[string]*FrameworkConfig
+	nonNilTypes       map[string]bool
+	handlerRules      []HandlerRule
+	injectedReceivers InjectedReceivers
+}
+
+// NewRegistry initializes an empty contract registry.
+func NewRegistry() *Registry {
+	return &Registry{
+		frameworks:  make(map[string]*FrameworkConfig),
+		nonNilTypes: make(map[string]bool),
+	}
+}
+
+// RegisterFramework registers a framework and all its contract rules.
+func (r *Registry) RegisterFramework(fw *FrameworkConfig) {
+	if fw == nil {
+		return
+	}
+	r.frameworks[fw.Name] = fw
+
+	for _, p := range fw.InjectedParameters {
+		clean := normalizeTypePattern(p.Type)
+		r.nonNilTypes[clean] = true
+	}
+
+	for _, h := range fw.Handlers {
+		r.handlerRules = append(r.handlerRules, h)
+	}
+}
+
+// RegisterProjectContracts registers custom project-level invariants.
+func (r *Registry) RegisterProjectContracts(c ProjectContracts) {
+	for _, t := range c.NonNilTypes {
+		clean := normalizeTypePattern(t)
+		r.nonNilTypes[clean] = true
+	}
+
+	r.injectedReceivers.Packages = append(r.injectedReceivers.Packages, c.InjectedReceivers.Packages...)
+	r.injectedReceivers.Types = append(r.injectedReceivers.Types, c.InjectedReceivers.Types...)
+}
+
+// IsNonNilParameter checks whether a given SSA value represents a parameter guaranteed non-nil.
+func (r *Registry) IsNonNilParameter(fn *ssa.Function, val ssa.Value) bool {
+	if fn == nil || val == nil || fn.Signature == nil {
+		return false
+	}
+
+	// 1. Identify which parameter `val` corresponds to
+	paramIdx := r.resolveParameterIndex(fn, val)
+	if paramIdx == -1 {
+		return false
+	}
+
+	// Offset if method has receiver (fn.Params[0] is receiver, method param 0 is at fn.Params[1])
+	sigParams := fn.Signature.Params()
+	if paramIdx >= sigParams.Len() {
+		return false
+	}
+
+	paramVar := sigParams.At(paramIdx)
+	paramType := paramVar.Type()
+
+	// 2. Check if parameter type matches any registered non-nil type
+	if r.matchesNonNilType(paramType) {
+		return true
+	}
+
+	// 3. Check if function matches a handler rule that marks this parameter non-nil
+	for _, rule := range r.handlerRules {
+		if r.matchesHandlerRule(fn, rule) {
+			if paramIdx < len(rule.Params) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// IsNonNilReceiver checks whether the method receiver of fn is guaranteed non-nil.
+func (r *Registry) IsNonNilReceiver(fn *ssa.Function, val ssa.Value) bool {
+	if fn == nil || val == nil || fn.Signature == nil || fn.Signature.Recv() == nil {
+		return false
+	}
+
+	// Check if val represents the receiver
+	if !r.isReceiverValue(fn, val) {
+		return false
+	}
+
+	// 1. Check if fn matches any framework handler rule with receiver_non_nil: true
+	for _, rule := range r.handlerRules {
+		if rule.ReceiverNonNil && r.matchesHandlerRule(fn, rule) {
+			return true
+		}
+	}
+
+	// 2. Check if fn's package is configured under injected_receivers.packages
+	if fn.Pkg != nil && fn.Pkg.Pkg != nil {
+		pkgPath := fn.Pkg.Pkg.Path()
+		for _, pattern := range r.injectedReceivers.Packages {
+			if matchPackagePattern(pkgPath, pattern) {
+				return true
+			}
+		}
+	}
+
+	// 3. Check if receiver type matches injected_receivers.types
+	recvTypeStr := fn.Signature.Recv().Type().String()
+	for _, tPattern := range r.injectedReceivers.Types {
+		if normalizeTypePattern(tPattern) == normalizeTypePattern(recvTypeStr) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// IsFrameworkHandler checks whether fn matches any registered framework handler rule.
+func (r *Registry) IsFrameworkHandler(fn *ssa.Function) bool {
+	if fn == nil || fn.Signature == nil {
+		return false
+	}
+	for _, rule := range r.handlerRules {
+		if r.matchesHandlerRule(fn, rule) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Registry) resolveParameterIndex(fn *ssa.Function, val ssa.Value) int {
+	offset := 0
+	if fn.Signature != nil && fn.Signature.Recv() != nil {
+		offset = 1
+	}
+
+	for i, p := range fn.Params {
+		if i < offset {
+			continue // skip receiver
+		}
+		if p == val || (p.Name() != "" && val.Name() == p.Name()) {
+			return i - offset
+		}
+	}
+
+	return -1
+}
+
+func (r *Registry) isReceiverValue(fn *ssa.Function, val ssa.Value) bool {
+	if len(fn.Params) == 0 {
+		return false
+	}
+	// Receiver is always fn.Params[0] in Go SSA methods
+	recvParam := fn.Params[0]
+	if val == recvParam {
+		return true
+	}
+	if recvParam.Name() != "" && val.Name() == recvParam.Name() {
+		return true
+	}
+	if fn.Signature.Recv() != nil && fn.Signature.Recv().Name() != "" && val.Name() == fn.Signature.Recv().Name() {
+		return true
+	}
+	return false
+}
+
+func (r *Registry) matchesNonNilType(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+
+	canon := normalizeTypePattern(t.String())
+	if r.nonNilTypes[canon] {
+		return true
+	}
+
+	// Strip pointer and check again if pattern was value-level
+	stripped := strings.TrimPrefix(canon, "*")
+	if r.nonNilTypes[stripped] {
+		return true
+	}
+
+	return false
+}
+
+func (r *Registry) matchesHandlerRule(fn *ssa.Function, rule HandlerRule) bool {
+	if fn.Signature == nil {
+		return false
+	}
+
+	params := fn.Signature.Params()
+	if params.Len() != len(rule.Params) {
+		return false
+	}
+
+	for i := 0; i < params.Len(); i++ {
+		pType := params.At(i).Type()
+		expected := normalizeTypePattern(rule.Params[i])
+		actual := normalizeTypePattern(pType.String())
+
+		if actual != expected && strings.TrimPrefix(actual, "*") != strings.TrimPrefix(expected, "*") {
+			return false
+		}
+	}
+
+	return true
+}
+
+func normalizeTypePattern(p string) string {
+	return strings.TrimSpace(p)
+}
+
+func matchPackagePattern(pkgPath, pattern string) bool {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		return false
+	}
+	if strings.HasSuffix(pattern, "/*") {
+		prefix := strings.TrimSuffix(pattern, "/*")
+		return pkgPath == prefix || strings.HasPrefix(pkgPath, prefix+"/")
+	}
+	return pkgPath == pattern
+}

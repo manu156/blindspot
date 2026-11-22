@@ -1,0 +1,16 @@
+name: net_http
+package: "net/http"
+description: "Go Standard Library HTTP contracts"
+
+injected_parameters:
+  - type: "net/http.ResponseWriter"
+    description: "HTTP response writer injected by net/http server"
+  - type: "*net/http.Request"
+    description: "HTTP request pointer injected by net/http server"
+
+handlers:
+  - description: "Standard net/http handler signature"
+    params:
+      - "net/http.ResponseWriter"
+      - "*net/http.Request"
+    receiver_non_nil: true

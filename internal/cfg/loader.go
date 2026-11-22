@@ -3,6 +3,7 @@ package cfg
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
@@ -18,6 +19,7 @@ func LoadFunction(filePath, funcName string) (*ssa.Function, error) {
 
 	cfg := &packages.Config{
 		Mode: packages.LoadAllSyntax,
+		Dir:  filepath.Dir(absPath),
 	}
 
 	pkgs, err := packages.Load(cfg, "file="+absPath)
@@ -31,14 +33,20 @@ func LoadFunction(filePath, funcName string) (*ssa.Function, error) {
 		return nil, fmt.Errorf("package has compilation errors")
 	}
 
-	prog, ssaPkgs := ssautil.Packages(pkgs, ssa.InstantiateGenerics)
+	prog, _ := ssautil.Packages(pkgs, ssa.InstantiateGenerics)
 	prog.Build()
 
-	for _, pkg := range ssaPkgs {
-		if pkg == nil {
+	cleanName := strings.TrimPrefix(funcName, "*")
+	if idx := strings.LastIndex(cleanName, "."); idx != -1 {
+		cleanName = cleanName[idx+1:]
+	}
+
+	allFns := ssautil.AllFunctions(prog)
+	for fn := range allFns {
+		if fn == nil {
 			continue
 		}
-		if fn := pkg.Func(funcName); fn != nil {
+		if fn.Name() == funcName || fn.Name() == cleanName || fn.String() == funcName || strings.HasSuffix(fn.String(), "."+cleanName) {
 			return fn, nil
 		}
 	}

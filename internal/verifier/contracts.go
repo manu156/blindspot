@@ -5,8 +5,24 @@ import (
 	"strings"
 
 	"github.com/manu/blindspot/internal/cfg"
+	"github.com/manu/blindspot/internal/contracts"
 	"golang.org/x/tools/go/ssa"
 )
+
+var activeRegistry *contracts.Registry
+
+// GetActiveRegistry returns the configured contract registry, lazily initializing with defaults if unset.
+func GetActiveRegistry() *contracts.Registry {
+	if activeRegistry == nil {
+		activeRegistry, _ = contracts.LoadProjectContracts("")
+	}
+	return activeRegistry
+}
+
+// SetActiveRegistry configures the active contract registry.
+func SetActiveRegistry(reg *contracts.Registry) {
+	activeRegistry = reg
+}
 
 // ContainerRole defines whether a parameter is injected by an external runtime container.
 type ContainerRole int
@@ -134,6 +150,11 @@ func IsContainerInjectedParameter(fn *ssa.Function, val ssa.Value) bool {
 		return false
 	}
 
+	reg := GetActiveRegistry()
+	if reg != nil && reg.IsNonNilParameter(fn, val) {
+		return true
+	}
+
 	contract := ResolveFunctionContract(fn)
 	if contract == nil {
 		return false
@@ -192,6 +213,11 @@ func IsContractProtectedReceiver(fn *ssa.Function, val ssa.Value) bool {
 	// respect that the author considers this receiver nullable.
 	if hasExplicitReceiverNilGuard(fn, val) {
 		return false
+	}
+
+	reg := GetActiveRegistry()
+	if reg != nil && reg.IsNonNilReceiver(fn, val) {
+		return true
 	}
 
 	// If the function adheres to a framework contract (HTTP handler, RPC method),
