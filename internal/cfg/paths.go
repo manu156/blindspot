@@ -7,7 +7,10 @@ import (
 	"golang.org/x/tools/go/ssa"
 )
 
-const maxLoopVisits = 1 // k=1 loop bound (MVP scope)
+const (
+	maxLoopVisits       = 1   // k=1 loop bound (MVP scope)
+	maxPathsPerFunction = 128 // Path explosion safeguard to prevent OOM on large functions
+)
 
 // HarvestPaths performs a DFS from the entry block, collecting all root-to-leaf paths.
 func HarvestPaths(fn *ssa.Function) []ExecutionPath {
@@ -35,6 +38,14 @@ func HarvestPaths(fn *ssa.Function) []ExecutionPath {
 	pathCounter := 0
 
 	for len(stack) > 0 {
+		if len(paths) >= maxPathsPerFunction {
+			break
+		}
+
+		if len(stack) > 2048 {
+			stack = stack[len(stack)-1024:]
+		}
+
 		// Pop
 		f := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
