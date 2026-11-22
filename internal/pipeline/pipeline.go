@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/manu/blindspot/internal/cfg"
 	"github.com/manu/blindspot/internal/contracts"
@@ -58,6 +60,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	if fn != nil && fn.Prog != nil {
+		fmt.Println("   📊 Computing inter-procedural summary graph (CHA)...")
 		sumReg := summary.BuildProjectSummaries(fn.Prog)
 		verifier.SetActiveSummaryRegistry(sumReg)
 	}
@@ -93,7 +96,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 
 	// Phase 2: SMT Pruning
 	if !opts.SkipSMT {
-		fmt.Println("🧮 Phase 2: SMT pruning via Z3...")
+		fmt.Printf("🧮 Phase 2: SMT pruning via Z3 (%d paths)...\n", len(paths))
 		feasible, stats, err := smt.PrunePaths(ctx, paths)
 		if err != nil {
 			fmt.Printf("   ⚠ SMT pruning error: %v (continuing with all paths)\n", err)
@@ -111,10 +114,21 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	fmt.Printf("   Generated deterministic CFG tree with %d nodes and %d edges\n", len(cfgGraph.Milestones), len(cfgGraph.Edges))
 
 	// Phase 2.5: Formal Blindspot Verification (SMT Proofs + Defect Detection)
-	fmt.Println("🛡️ Phase 2.5: Formal Blindspot verification...")
+	fmt.Println("🛡️ Phase 2.5: Formal Blindspot verification (8 checkers)...")
 	vResult := verifier.VerifyFunction(ctx, fn, analysis.Paths)
 	fmt.Printf("   Discovered %d blindspots (%d formally proven, %d potential | %d reachable, %d unshielded API)\n",
 		vResult.Total, vResult.Proven, vResult.Potential, vResult.Reachable, vResult.UnshieldedAPI)
+
+	for _, issue := range vResult.Issues {
+		icon := "🚨"
+		if issue.Exposure == verifier.ExposureUnshieldedAPI {
+			icon = "⚠️ "
+		} else if issue.Confidence == verifier.ConfidencePotential {
+			icon = "ℹ️ "
+		}
+		fmt.Printf("   %s [%s][%s][%s] L%d: %s\n",
+			icon, issue.Category, issue.Severity, issue.Exposure, issue.Line, issue.Title)
+	}
 
 	var cfgIssues []cfg.BlindspotIssue
 	reg := verifier.GetActiveRegistry()
@@ -167,11 +181,14 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 
 // ProjectOptions configures a multi-package or project-wide scan.
 type ProjectOptions struct {
-	Dir         string
-	Model       string
-	SkipLLM     bool
-	SkipSMT     bool
-	ProjectRoot string
+	Dir            string
+	Model          string
+	SkipLLM        bool
+	SkipSMT        bool
+	ProjectRoot    string
+	CategoryFilter string
+	ExposureFilter string
+	Mode           string
 }
 
 // ProjectResult holds the complete project scan and entry point analyses.
@@ -226,7 +243,16 @@ func RunFunction(ctx context.Context, fn *ssa.Function, opts Options) (*Result, 
 
 	vResult := verifier.VerifyFunction(ctx, fn, analysis.Paths)
 	cfgIssues := make([]cfg.BlindspotIssue, 0)
+	reg := verifier.GetActiveRegistry()
 	for _, issue := range vResult.Issues {
+		if opts.ExposureFilter != "" && opts.ExposureFilter != "all" {
+			if string(issue.Exposure) != opts.ExposureFilter && !(opts.ExposureFilter == "unshielded" && issue.Exposure == verifier.ExposureUnshieldedAPI) {
+				continue
+			}
+		}
+		if issue.Exposure == verifier.ExposureUnshieldedAPI && reg != nil && !reg.ShouldReportUnshieldedAPI() {
+			continue
+		}
 		cfgIssues = append(cfgIssues, issue.ToCFG())
 	}
 	result.Blindspots = cfgIssues
@@ -237,16 +263,21 @@ func RunFunction(ctx context.Context, fn *ssa.Function, opts Options) (*Result, 
 
 // RunProject scans a project directory, classifies all entry points, and verifies them.
 func RunProject(ctx context.Context, opts ProjectOptions) (*ProjectResult, error) {
+	startTime := time.Now()
+
+	fmt.Printf("📂 Loading project configuration from %s...\n", opts.Dir)
 	if reg, err := contracts.LoadProjectContracts(opts.Dir); err == nil && reg != nil {
 		verifier.SetActiveRegistry(reg)
 	}
 
+	fmt.Printf("📦 Loading Go packages and building SSA representation...\n")
 	manifest, prog, fnMap, err := cfg.LoadProject(opts.Dir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load project: %w", err)
 	}
 
 	if prog != nil {
+		fmt.Printf("📊 Building inter-procedural summary graph (CHA)...\n")
 		sumReg := summary.BuildProjectSummaries(prog)
 		verifier.SetActiveSummaryRegistry(sumReg)
 	}
@@ -256,30 +287,53 @@ func RunProject(ctx context.Context, opts ProjectOptions) (*ProjectResult, error
 		Analyses: make(map[string]*Result),
 	}
 
-	fmt.Printf("🔍 Discovered %d entry points in %s:\n", len(manifest.EntryPoints), manifest.Name)
-	fmt.Printf("   🌐 Routes: %d  |  🚀 CLI: %d  |  📦 Public APIs: %d  |  ⚡ Workers: %d\n",
-		manifest.Stats.RoutesCount, manifest.Stats.CLICount, manifest.Stats.PublicAPICount, manifest.Stats.WorkerCount)
-	fmt.Println("🛡️ Running formal verification across all entry points...")
-
+	var targetEPs []*cfg.EntryPoint
 	for i := range manifest.EntryPoints {
 		ep := &manifest.EntryPoints[i]
+		if opts.CategoryFilter != "" && opts.CategoryFilter != "all" {
+			if !matchesCategoryFilter(string(ep.Category), opts.CategoryFilter) {
+				continue
+			}
+		}
+		targetEPs = append(targetEPs, ep)
+	}
+
+	totalEPs := len(targetEPs)
+	fmt.Printf("🔍 Discovered %d entry points in %s (%d selected for verification):\n",
+		len(manifest.EntryPoints), manifest.Name, totalEPs)
+	fmt.Printf("   🌐 Routes: %d  |  🚀 CLI: %d  |  📦 Public APIs: %d  |  ⚡ Workers: %d\n",
+		manifest.Stats.RoutesCount, manifest.Stats.CLICount, manifest.Stats.PublicAPICount, manifest.Stats.WorkerCount)
+	fmt.Println("🛡️ Running formal verification across entry points...")
+
+	unshieldedTotal := 0
+	vulnTotal := 0
+
+	for idx, ep := range targetEPs {
+		pct := float64(idx+1) / float64(totalEPs) * 100.0
+
 		fn := fnMap[ep.ID]
 		if fn == nil {
 			fn = fnMap[ep.Name]
 		}
 		if fn == nil {
+			fmt.Printf("   ⚠ [%d/%d] (%.1f%%) [%s] %s: function body not found, skipping\n",
+				idx+1, totalEPs, pct, ep.Category, ep.Name)
 			continue
 		}
 
 		funcOpts := Options{
-			FilePath: ep.File,
-			FuncName: ep.Name,
-			SkipSMT:  opts.SkipSMT,
-			SkipLLM:  true,
+			FilePath:       ep.File,
+			FuncName:       ep.Name,
+			SkipSMT:        opts.SkipSMT,
+			SkipLLM:        true,
+			ExposureFilter: opts.ExposureFilter,
+			Mode:           opts.Mode,
 		}
 
 		fnRes, err := RunFunction(ctx, fn, funcOpts)
 		if err != nil {
+			fmt.Printf("   ⚠ [%d/%d] (%.1f%%) [%s] %s: analysis error: %v\n",
+				idx+1, totalEPs, pct, ep.Category, ep.Name, err)
 			continue
 		}
 
@@ -317,14 +371,58 @@ func RunProject(ctx context.Context, opts ProjectOptions) (*ProjectResult, error
 		}
 
 		if reachable > 0 {
+			vulnTotal++
 			manifest.Stats.VulnerableCount++
+			fmt.Printf("   🚨 [%d/%d] (%.1f%%) [%s] %s -> %d REACHABLE DEFECT(S)!\n",
+				idx+1, totalEPs, pct, ep.Category, ep.Name, reachable)
+			for _, issue := range fnRes.Blindspots {
+				if issue.Exposure == cfg.ExposureReachable {
+					fmt.Printf("      ↳ [%s] L%d: %s\n", issue.Type, issue.Line, issue.Title)
+				}
+			}
+		} else if unshielded > 0 {
+			unshieldedTotal++
+			if totalEPs <= 100 || (idx+1)%10 == 0 {
+				fmt.Printf("   ⚠️  [%d/%d] (%.1f%%) [%s] %s -> %d unshielded API notice(s)\n",
+					idx+1, totalEPs, pct, ep.Category, ep.Name, unshielded)
+			}
+		} else {
+			// Clean entry point
+			if totalEPs <= 50 {
+				fmt.Printf("   ✓  [%d/%d] (%.1f%%) [%s] %s (%d paths, verified safe)\n",
+					idx+1, totalEPs, pct, ep.Category, ep.Name, len(fnRes.Analysis.Paths))
+			} else if (idx+1)%25 == 0 || (idx+1) == totalEPs {
+				fmt.Printf("   ⏳ [%d/%d] (%.1f%%) Progress: %d entry points verified (%s elapsed, %d vulnerable so far)...\n",
+					idx+1, totalEPs, pct, idx+1, time.Since(startTime).Round(time.Second), vulnTotal)
+			}
 		}
 	}
 
-	fmt.Printf("✅ Project verification complete: %d/%d entry points have proven defects\n",
-		manifest.Stats.VulnerableCount, manifest.Stats.TotalEntryPoints)
+	duration := time.Since(startTime).Round(time.Millisecond)
+	fmt.Println()
+	fmt.Println("================================================================================")
+	fmt.Printf("✅ Project verification complete in %s\n", duration)
+	fmt.Printf("   📊 Total entry points analyzed:        %d\n", totalEPs)
+	fmt.Printf("   🚨 Vulnerable entry points (reachable): %d\n", vulnTotal)
+	fmt.Printf("   ⚠️  Unshielded API entry points:         %d\n", unshieldedTotal)
+	fmt.Println("================================================================================")
 
 	return res, nil
+}
+
+func matchesCategoryFilter(actual, filter string) bool {
+	actual = strings.ToLower(actual)
+	filter = strings.ToLower(filter)
+	for _, f := range strings.Split(filter, ",") {
+		f = strings.TrimSpace(f)
+		if f == "" || f == "all" {
+			return true
+		}
+		if actual == f || (f == "routes" && actual == "route") || (f == "apis" && actual == "public_api") || (f == "cli" && actual == "cli") || (f == "workers" && actual == "worker") {
+			return true
+		}
+	}
+	return false
 }
 
 // ToJSON serializes the result to indented JSON.

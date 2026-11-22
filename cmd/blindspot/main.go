@@ -31,13 +31,18 @@ and workers), verifies each path with Z3 SMT, and launches the interactive visua
 		noServe, _ := cmd.Flags().GetBool("no-serve")
 		port, _ := cmd.Flags().GetInt("port")
 		output, _ := cmd.Flags().GetString("output")
+		category, _ := cmd.Flags().GetString("category")
+		exposure, _ := cmd.Flags().GetString("exposure")
+		mode, _ := cmd.Flags().GetString("mode")
 
 		ctx := context.Background()
-		fmt.Printf("📂 Scanning Go project at %s...\n", dir)
 
 		res, err := pipeline.RunProject(ctx, pipeline.ProjectOptions{
-			Dir:     dir,
-			SkipSMT: skipSMT,
+			Dir:            dir,
+			SkipSMT:        skipSMT,
+			CategoryFilter: category,
+			ExposureFilter: exposure,
+			Mode:           mode,
 		})
 		if err != nil {
 			return err
@@ -158,6 +163,9 @@ func init() {
 	rootCmd.Flags().Bool("skip-smt", false, "Skip Z3 SMT pruning")
 	rootCmd.Flags().Bool("no-serve", false, "Don't launch the web visualizer (print summary or save output)")
 	rootCmd.Flags().StringP("output", "o", "", "Save project analysis to a JSON file")
+	rootCmd.Flags().String("category", "all", "Filter entry points by category: 'routes', 'cli', 'worker', 'api', or 'all'")
+	rootCmd.Flags().String("exposure", "all", "Filter reported issues by exposure: 'all', 'reachable', or 'unshielded'")
+	rootCmd.Flags().String("mode", "app", "Analysis mode: 'app' (default) or 'library'")
 
 	analyzeCmd.Flags().StringP("file", "f", "", "Go source file to analyze (required)")
 	analyzeCmd.Flags().String("func", "", "Function name to analyze (required)")
