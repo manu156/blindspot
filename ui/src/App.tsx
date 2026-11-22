@@ -75,7 +75,7 @@ export const App: React.FC = () => {
       // Match current entry point if available
       if (projectData && projectData.entry_points) {
         const matched = projectData.entry_points.find(
-          (ep) => ep.name === json.analysis.function || ep.file === json.analysis.file
+          (ep) => ep.name === json.analysis?.function || ep.file === json.analysis?.file
         );
         if (matched) {
           setCurrentEntryPoint(matched);
@@ -340,7 +340,7 @@ export const App: React.FC = () => {
                     fontFamily: 'JetBrains Mono, monospace',
                   }}
                 >
-                  {analysis.function}
+                  {analysis?.function || 'Function'}
                 </span>
 
                 <ChevronDown size={14} color="#64748b" />
@@ -349,7 +349,7 @@ export const App: React.FC = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <FileCode size={14} color="#64748b" />
                 <span style={{ fontSize: 12, color: '#64748b', fontFamily: 'JetBrains Mono, monospace' }}>
-                  {analysis.file}
+                  {analysis?.file || ''}
                 </span>
               </div>
 
@@ -496,9 +496,9 @@ export const App: React.FC = () => {
             <CodeSidebar
               isOpen={codeSidebarOpen}
               onToggle={() => setCodeSidebarOpen((prev) => !prev)}
-              filePath={analysis.file}
-              functionName={analysis.function}
-              functionRange={analysis.function_range}
+              filePath={analysis?.file || ''}
+              functionName={analysis?.function || ''}
+              functionRange={analysis?.function_range}
               selectedMilestone={selectedMilestone}
               allMilestones={milestones?.milestones || []}
               blindspots={data.blindspots || milestones?.blindspots || []}

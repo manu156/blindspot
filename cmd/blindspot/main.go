@@ -136,6 +136,15 @@ var serveCmd = &cobra.Command{
 			return fmt.Errorf("invalid JSON in data file: %w", err)
 		}
 
+		// Detect if data file is a full project analysis (has manifest & entry points)
+		var proj pipeline.ProjectResult
+		if err := json.Unmarshal(data, &proj); err == nil && proj.Manifest != nil && len(proj.Manifest.EntryPoints) > 0 {
+			fmt.Printf("\n🚀 Launching Blindspot Project Hub (%d entry points) on http://localhost:%d\n",
+				len(proj.Manifest.EntryPoints), port)
+			fmt.Println("Press Ctrl+C to stop.")
+			return web.ServeProject(port, proj.Manifest, proj.Analyses)
+		}
+
 		return web.Serve(port, raw)
 	},
 }
