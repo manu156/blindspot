@@ -67,6 +67,116 @@ func (r *Registry) IsUnshieldedReceiverIgnored(typeName string) bool {
 	return false
 }
 
+// ShouldSuppressLoggedFallthrough returns whether fallthrough warnings should be suppressed
+// when an error is logged and its companion values are safely unused. Defaults to true.
+func (r *Registry) ShouldSuppressLoggedFallthrough() bool {
+	if r.analysisConfig.SuppressLoggedFallthrough != nil {
+		return *r.analysisConfig.SuppressLoggedFallthrough
+	}
+	return true
+}
+
+// IsLoggingCall checks whether a call targets a logging function or method.
+func (r *Registry) IsLoggingCall(call *ssa.Call) bool {
+	if call == nil {
+		return false
+	}
+
+	var pkgPath string
+	var funcName string
+
+	if callee := call.Common().StaticCallee(); callee != nil {
+		if callee.Pkg != nil && callee.Pkg.Pkg != nil {
+			pkgPath = callee.Pkg.Pkg.Path()
+		}
+		funcName = callee.Name()
+	} else if method := call.Common().Method; method != nil {
+		if method.Pkg() != nil {
+			pkgPath = method.Pkg().Path()
+		}
+		funcName = method.Name()
+	} else if call.Call.Value != nil {
+		funcName = call.Call.Value.Name()
+	}
+
+	// 1. Check against framework / project configured logging patterns
+	loggingCfg := r.GetLoggingConfig()
+	for _, pkgPattern := range loggingCfg.Packages {
+		if matchGlob(pkgPattern, pkgPath) {
+			for _, methodPattern := range loggingCfg.Methods {
+				if matchGlob(methodPattern, funcName) {
+					return true
+				}
+			}
+		}
+	}
+
+	// 2. Built-in universal ecosystem heuristics
+	lowerPkg := strings.ToLower(pkgPath)
+	lowerName := strings.ToLower(funcName)
+
+	isLogPkg := strings.Contains(lowerPkg, "log") || strings.Contains(lowerPkg, "zap") || strings.Contains(lowerPkg, "telemetry")
+	isLogVerb := strings.HasPrefix(lowerName, "error") || strings.HasPrefix(lowerName, "warn") ||
+		strings.HasPrefix(lowerName, "info") || strings.HasPrefix(lowerName, "log") ||
+		strings.HasPrefix(lowerName, "print") || strings.HasPrefix(lowerName, "report") ||
+		strings.HasPrefix(lowerName, "record")
+
+	if isLogPkg && isLogVerb {
+		return true
+	}
+
+	// If method is explicitly named Error/Errorf/Warn/Warnf on any object:
+	if lowerName == "error" || lowerName == "errorf" || lowerName == "errorln" || lowerName == "errorw" ||
+		lowerName == "warn" || lowerName == "warnf" || lowerName == "warnln" || lowerName == "warnw" {
+		return true
+	}
+
+	return false
+}
+
+// GetLoggingConfig returns the aggregated logging configuration from all active frameworks and project config.
+func (r *Registry) GetLoggingConfig() LoggingConfig {
+	var pkgs []string
+	var methods []string
+
+	for _, fw := range r.frameworks {
+		pkgs = append(pkgs, fw.Logging.Packages...)
+		methods = append(methods, fw.Logging.Methods...)
+	}
+	pkgs = append(pkgs, r.analysisConfig.Logging.Packages...)
+	methods = append(methods, r.analysisConfig.Logging.Methods...)
+
+	if len(methods) == 0 {
+		methods = []string{"Error*", "Warn*", "Log*", "Print*", "Report*", "Record*"}
+	}
+	if len(pkgs) == 0 {
+		pkgs = []string{"log", "log/slog", "go.uber.org/zap", "github.com/sirupsen/logrus", "github.com/rs/zerolog", "*log*", "*logger*"}
+	}
+
+	return LoggingConfig{
+		Packages: pkgs,
+		Methods:  methods,
+	}
+}
+
+func matchGlob(pattern, s string) bool {
+	pattern = strings.ToLower(pattern)
+	s = strings.ToLower(s)
+	if pattern == "*" || pattern == "" {
+		return true
+	}
+	if strings.HasPrefix(pattern, "*") && strings.HasSuffix(pattern, "*") {
+		return strings.Contains(s, strings.Trim(pattern, "*"))
+	}
+	if strings.HasPrefix(pattern, "*") {
+		return strings.HasSuffix(s, strings.TrimPrefix(pattern, "*"))
+	}
+	if strings.HasSuffix(pattern, "*") {
+		return strings.HasPrefix(s, strings.TrimSuffix(pattern, "*"))
+	}
+	return pattern == s
+}
+
 // RegisterFramework registers a framework and all its contract rules.
 func (r *Registry) RegisterFramework(fw *FrameworkConfig) {
 	if fw == nil {

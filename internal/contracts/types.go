@@ -7,6 +7,13 @@ type FrameworkConfig struct {
 	Description        string              `yaml:"description"`
 	InjectedParameters []InjectedParameter `yaml:"injected_parameters"`
 	Handlers           []HandlerRule       `yaml:"handlers"`
+	Logging            LoggingConfig       `yaml:"logging"`
+}
+
+// LoggingConfig defines logging packages and methods for error consumption analysis.
+type LoggingConfig struct {
+	Packages []string `yaml:"packages"`
+	Methods  []string `yaml:"methods"`
 }
 
 // InjectedParameter specifies a type guaranteed non-nil by the framework runtime.
@@ -32,8 +39,10 @@ type ProjectConfig struct {
 
 // AnalysisConfig defines analysis mode and exposure reporting preferences.
 type AnalysisConfig struct {
-	Mode     string         `yaml:"mode"` // "app" (default) or "library"
-	Exposure ExposureConfig `yaml:"exposure"`
+	Mode                      string         `yaml:"mode"` // "app" (default) or "library"
+	Exposure                  ExposureConfig `yaml:"exposure"`
+	SuppressLoggedFallthrough *bool          `yaml:"suppress_logged_fallthrough"` // default: true
+	Logging                   LoggingConfig  `yaml:"logging"`
 }
 
 // ExposureConfig controls how unshielded API and exposure levels are reported.

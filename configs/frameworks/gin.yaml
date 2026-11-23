@@ -15,3 +15,21 @@ handlers:
     params:
       - "*github.com/gin-gonic/gin.Context"
     receiver_non_nil: true
+
+# Logging patterns recognized by the framework and ecosystem
+logging:
+  packages:
+    - "log"
+    - "log/slog"
+    - "go.uber.org/zap"
+    - "github.com/sirupsen/logrus"
+    - "github.com/rs/zerolog"
+    - "*log*"
+    - "*logger*"
+  methods:
+    - "Error*"
+    - "Warn*"
+    - "Log*"
+    - "Print*"
+    - "Report*"
+    - "Record*"

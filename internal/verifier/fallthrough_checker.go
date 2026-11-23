@@ -2,8 +2,10 @@ package verifier
 
 import (
 	"fmt"
+	"go/token"
 
 	"github.com/manu/blindspot/internal/cfg"
+	"github.com/manu/blindspot/internal/contracts"
 	"golang.org/x/tools/go/ssa"
 )
 
@@ -53,6 +55,12 @@ func checkSilentFallthroughs(fn *ssa.Function, paths []cfg.ExecutionPath) []Issu
 		}
 
 		if isFallthrough {
+			// Suppress warning if this is an intentional, acknowledged error fallthrough
+			// where the error is logged and any companion return values are safely unused.
+			if isBenignLoggedFallthrough(fn, block, ifInstr, trueBlock, falseBlock) {
+				continue
+			}
+
 			locKey := fmt.Sprintf("fallthrough_%d", line)
 			if seenLocations[locKey] {
 				continue
@@ -80,6 +88,264 @@ func checkSilentFallthroughs(fn *ssa.Function, paths []cfg.ExecutionPath) []Issu
 	}
 
 	return issues
+}
+
+// isBenignLoggedFallthrough determines whether a branch split is an intentional error acknowledgment pattern:
+// 1. The if-condition tests an error value (e.g. err != nil).
+// 2. The error branch acknowledges/logs the error via a recognized logging sink.
+// 3. Any companion return values produced alongside the error are either safely unused downstream
+//    or reassigned to a valid fallback object.
+func isBenignLoggedFallthrough(fn *ssa.Function, block *ssa.BasicBlock, ifInstr *ssa.If, trueBlock, falseBlock *ssa.BasicBlock) bool {
+	reg := GetActiveRegistry()
+	if reg != nil && !reg.ShouldSuppressLoggedFallthrough() {
+		return false
+	}
+
+	errVal, isErrCheck, isNegated := extractErrorCondition(ifInstr.Cond)
+	if !isErrCheck || errVal == nil {
+		return false
+	}
+
+	var errorBranch *ssa.BasicBlock
+	var normalBranch *ssa.BasicBlock
+	if isNegated {
+		// err == nil -> trueBlock is normal, falseBlock is error
+		errorBranch = falseBlock
+		normalBranch = trueBlock
+	} else {
+		// err != nil -> trueBlock is error, falseBlock is normal
+		errorBranch = trueBlock
+		normalBranch = falseBlock
+	}
+
+	// 1. Error must be acknowledged in errorBranch
+	if !isErrorAcknowledgedInBlock(errorBranch, errVal, reg) {
+		return false
+	}
+
+	// Determine continuation block where execution continues after errorBranch
+	var continuation *ssa.BasicBlock
+	if len(errorBranch.Succs) == 1 && errorBranch.Succs[0] == normalBranch {
+		continuation = normalBranch
+	} else if len(errorBranch.Succs) == 1 && len(normalBranch.Succs) == 1 && errorBranch.Succs[0] == normalBranch.Succs[0] {
+		continuation = errorBranch.Succs[0]
+	} else if len(errorBranch.Succs) == 1 {
+		continuation = errorBranch.Succs[0]
+	} else {
+		continuation = normalBranch
+	}
+
+	// 2. Companion value safety: companion return values must NOT be used/dereferenced on continuation
+	if isCompanionValueUsed(fn, block, errVal, errorBranch, continuation) {
+		return false
+	}
+
+	return true
+}
+
+// extractErrorCondition checks whether cond is a comparison against nil for an error type.
+func extractErrorCondition(cond ssa.Value) (errVal ssa.Value, isErrCheck bool, isNegated bool) {
+	if cond == nil {
+		return nil, false, false
+	}
+	binop, ok := cond.(*ssa.BinOp)
+	if !ok {
+		return nil, false, false
+	}
+	if binop.Op != token.NEQ && binop.Op != token.EQL {
+		return nil, false, false
+	}
+
+	isNeg := (binop.Op == token.EQL)
+
+	if isConstNil(binop.Y) && isErrorType(binop.X.Type()) {
+		return binop.X, true, isNeg
+	}
+	if isConstNil(binop.X) && isErrorType(binop.Y.Type()) {
+		return binop.Y, true, isNeg
+	}
+
+	return nil, false, false
+}
+
+// isErrorAcknowledgedInBlock checks if errorVal is passed to any logging/reporting sink inside block.
+func isErrorAcknowledgedInBlock(block *ssa.BasicBlock, errVal ssa.Value, reg *contracts.Registry) bool {
+	if block == nil {
+		return false
+	}
+
+	errCell := extractCellFromLoad(errVal)
+
+	for _, instr := range block.Instrs {
+		call, ok := instr.(*ssa.Call)
+		if !ok {
+			continue
+		}
+
+		// 1. Direct pass of errVal as argument
+		for _, arg := range call.Call.Args {
+			if arg == errVal {
+				return true
+			}
+			if errCell != nil && extractCellFromLoad(arg) == errCell {
+				return true
+			}
+			if argCall, ok := arg.(*ssa.Call); ok {
+				if argCall.Common().Value == errVal || (errCell != nil && extractCellFromLoad(argCall.Common().Value) == errCell) {
+					return true
+				}
+			}
+		}
+
+		// 2. Logging function invocation
+		if reg != nil && reg.IsLoggingCall(call) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// isCompanionValueUsed checks if the companion return value from the call producing errVal
+// is used or dereferenced on the continuation path without being reassigned to a valid fallback.
+func isCompanionValueUsed(fn *ssa.Function, block *ssa.BasicBlock, errVal ssa.Value, errorBranch, continuation *ssa.BasicBlock) bool {
+	if block == nil || continuation == nil {
+		return false
+	}
+
+	var originCall *ssa.Call
+	var destAddr ssa.Value
+	var companionVal ssa.Value
+
+	errCell := extractCellFromLoad(errVal)
+
+	// Trace backwards in block to locate the origin multi-return call
+	for i := len(block.Instrs) - 1; i >= 0; i-- {
+		instr := block.Instrs[i]
+		if store, ok := instr.(*ssa.Store); ok {
+			if (errCell != nil && store.Addr == errCell) || store.Val == errVal {
+				if ext, ok := store.Val.(*ssa.Extract); ok && ext.Index == 1 {
+					if call, ok := ext.Tuple.(*ssa.Call); ok {
+						originCall = call
+						break
+					}
+				}
+			}
+		}
+		if ext, ok := errVal.(*ssa.Extract); ok && ext.Index == 1 {
+			if call, ok := ext.Tuple.(*ssa.Call); ok {
+				originCall = call
+				break
+			}
+		}
+	}
+
+	if originCall == nil {
+		// Single return error (e.g. err := DoSomething()): no companion value exists
+		return false
+	}
+
+	// Locate index 0 extraction (companion value) and where it was stored
+	for _, instr := range block.Instrs {
+		if ext, ok := instr.(*ssa.Extract); ok && ext.Tuple == originCall && ext.Index == 0 {
+			companionVal = ext
+			if ext.Referrers() != nil {
+				for _, user := range *ext.Referrers() {
+					if store, ok := user.(*ssa.Store); ok && store.Val == ext {
+						destAddr = store.Addr
+					}
+				}
+			}
+		}
+	}
+
+	// Check if errorBranch reassigned destAddr to a valid fallback
+	hasFallback := false
+	if destAddr != nil && errorBranch != nil {
+		for _, instr := range errorBranch.Instrs {
+			if store, ok := instr.(*ssa.Store); ok && isSameMemoryLocation(store.Addr, destAddr) {
+				if isDirectObjectAlloc(store.Val) {
+					hasFallback = true
+				}
+			}
+		}
+	}
+
+	if hasFallback {
+		// Reassigned to valid fallback: safe
+		return false
+	}
+
+	// Traverse downstream blocks from continuation to detect dereferences of companionVal or destAddr
+	visited := make(map[*ssa.BasicBlock]bool)
+	queue := []*ssa.BasicBlock{continuation}
+
+	for len(queue) > 0 {
+		curr := queue[0]
+		queue = queue[1:]
+		if visited[curr] {
+			continue
+		}
+		visited[curr] = true
+
+		for _, instr := range curr.Instrs {
+			// Check direct use of companionVal
+			if companionVal != nil {
+				if fa, ok := instr.(*ssa.FieldAddr); ok && unwrapFieldAddrRoot(fa.X) == companionVal {
+					return true
+				}
+				if unOp, ok := instr.(*ssa.UnOp); ok && unOp.Op == token.MUL && unOp.X == companionVal {
+					return true
+				}
+				if call, ok := instr.(*ssa.Call); ok && call.Common().Value == companionVal {
+					return true
+				}
+			}
+
+			// Check use via loaded destAddr
+			if destAddr != nil {
+				if unOp, ok := instr.(*ssa.UnOp); ok && unOp.Op == token.MUL && isSameMemoryLocation(unOp.X, destAddr) {
+					if unOp.Referrers() != nil {
+						for _, ref := range *unOp.Referrers() {
+							if fa, ok := ref.(*ssa.FieldAddr); ok && fa.X == unOp {
+								return true
+							}
+							if refUnOp, ok := ref.(*ssa.UnOp); ok && refUnOp.Op == token.MUL && refUnOp.X == unOp {
+								return true
+							}
+							if call, ok := ref.(*ssa.Call); ok && call.Common().Value == unOp {
+								return true
+							}
+						}
+					}
+				}
+			}
+		}
+
+		for _, succ := range curr.Succs {
+			if !visited[succ] {
+				queue = append(queue, succ)
+			}
+		}
+	}
+
+	return false
+}
+
+// isSameMemoryLocation checks if two addresses point to the same memory cell or struct field.
+func isSameMemoryLocation(addr1, addr2 ssa.Value) bool {
+	if addr1 == nil || addr2 == nil {
+		return false
+	}
+	if addr1 == addr2 {
+		return true
+	}
+	fa1, ok1 := addr1.(*ssa.FieldAddr)
+	fa2, ok2 := addr2.(*ssa.FieldAddr)
+	if ok1 && ok2 {
+		return fa1.Field == fa2.Field && fa1.X == fa2.X
+	}
+	return false
 }
 
 func getBlockLine(fn *ssa.Function, block *ssa.BasicBlock) int {
