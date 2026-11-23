@@ -17,9 +17,18 @@ func TranslateWithInvariants(conditions []cfg.Condition, invariants []string) st
 
 	// First pass: declare all variables
 	for _, c := range conditions {
-		declareVar(&b, c.LHS, c.LHSType, declared)
-		if !isLiteral(c.RHS) && c.RHS != "" && c.RHS != "nil" {
-			declareVar(&b, c.RHS, c.LHSType, declared)
+		lhs := c.LHSSymbol
+		if lhs == "" {
+			lhs = c.LHS
+		}
+		declareVar(&b, lhs, c.LHSType, declared)
+
+		rhs := c.RHSSymbol
+		if rhs == "" {
+			rhs = c.RHS
+		}
+		if !isLiteral(rhs) && rhs != "" && rhs != "nil" {
+			declareVar(&b, rhs, c.LHSType, declared)
 		}
 	}
 
@@ -64,11 +73,14 @@ func declareVar(b *strings.Builder, name, typ string, declared map[string]bool) 
 		return
 	}
 	declared[clean] = true
-	smtType := goTypeToSMT(typ)
+	smtType := goTypeToSMT(clean, typ)
 	b.WriteString(fmt.Sprintf("(declare-const %s %s)\n", clean, smtType))
 }
 
-func goTypeToSMT(goType string) string {
+func goTypeToSMT(name, goType string) string {
+	if strings.HasPrefix(name, "len_") {
+		return "Int"
+	}
 	switch {
 	case strings.Contains(goType, "int"):
 		return "Int"
@@ -88,13 +100,21 @@ func goTypeToSMT(goType string) string {
 }
 
 func conditionToAssertion(c cfg.Condition) string {
-	lhs := sanitizeName(c.LHS)
+	lhs := c.LHSSymbol
+	if lhs == "" {
+		lhs = sanitizeName(c.LHS)
+	}
 	if lhs == "" {
 		return ""
 	}
 
+	rhs := c.RHSSymbol
+	if rhs == "" {
+		rhs = c.RHS
+	}
+
 	// Handle nil checks
-	if c.RHS == "nil" {
+	if rhs == "nil" || c.RHS == "nil" {
 		if strings.Contains(c.LHSType, "error") {
 			// lhs is error: true means error != nil, false means error == nil
 			if c.Op == "!=" || c.Op == "NEQ" {
@@ -111,13 +131,13 @@ func conditionToAssertion(c cfg.Condition) string {
 
 	// Boolean variable without binary operator
 	if c.LHSType == "bool" && (c.Op == "==" || c.Op == "!=" || c.Op == "") {
-		if c.RHS == "true" || (c.RHS == "" && !c.Negated) {
+		if rhs == "true" || (rhs == "" && !c.Negated) {
 			if c.Op == "!=" || c.Negated {
 				return fmt.Sprintf("(not %s)", lhs)
 			}
 			return lhs
 		}
-		if c.RHS == "false" || (c.RHS == "" && c.Negated) {
+		if rhs == "false" || (rhs == "" && c.Negated) {
 			if c.Op == "!=" {
 				return lhs
 			}
@@ -125,7 +145,7 @@ func conditionToAssertion(c cfg.Condition) string {
 		}
 	}
 
-	formattedRHS := formatRHS(c.RHS, c.LHSType)
+	formattedRHS := formatRHS(rhs, c.LHSType)
 
 	var expr string
 	switch c.Op {

@@ -33,9 +33,29 @@ func ExtractCondition(ifInstr *ssa.If, fset *token.FileSet, negated bool) Condit
 
 	switch v := cond.(type) {
 	case *ssa.BinOp:
+		c.LHSValue = v.X
+		c.RHSValue = v.Y
+		c.LHSType = resolveTypeName(v.X.Type())
+
+		// Check for built-in len(slice)
+		if slice := ExtractSliceFromLen(v.X); slice != nil {
+			c.SliceValue = slice
+			c.LHSSymbol = fmt.Sprintf("len_%s", ValueSymbol(slice))
+		} else {
+			c.LHSSymbol = ValueSymbol(v.X)
+		}
+
+		if slice := ExtractSliceFromLen(v.Y); slice != nil {
+			if c.SliceValue == nil {
+				c.SliceValue = slice
+			}
+			c.RHSSymbol = fmt.Sprintf("len_%s", ValueSymbol(slice))
+		} else {
+			c.RHSSymbol = ValueSymbol(v.Y)
+		}
+
 		c.LHS = resolveOperandName(v.X)
 		c.RHS = resolveOperandName(v.Y)
-		c.LHSType = resolveTypeName(v.X.Type())
 
 		lhsDisplay := resolveOperandDisplayName(v.X, v.Y.Type(), currPkg)
 		rhsDisplay := resolveOperandDisplayName(v.Y, v.X.Type(), currPkg)
@@ -50,40 +70,54 @@ func ExtractCondition(ifInstr *ssa.If, fset *token.FileSet, negated bool) Condit
 	case *ssa.UnOp:
 		if v.Op == token.NOT {
 			c.Op = "!"
+			c.LHSValue = v.X
+			c.LHSSymbol = ValueSymbol(v.X)
+			c.LHSType = "bool"
 			inner := resolveOperandDisplayName(v.X, nil, currPkg)
 			c.LHS = inner
-			c.LHSType = "bool"
 			if negated {
 				c.RHS = "true"
+				c.RHSSymbol = "true"
 				c.Source = inner // double negation cancels
 			} else {
 				c.RHS = "false"
+				c.RHSSymbol = "false"
 				c.Source = fmt.Sprintf("!%s", inner)
 			}
 		} else {
+			c.LHSValue = v
+			c.LHSSymbol = ValueSymbol(v)
 			c.Source = cond.String()
 		}
 	case *ssa.Call:
+		c.LHSValue = v
+		c.LHSSymbol = ValueSymbol(v)
 		c.LHS = formatCall(v)
 		c.LHSType = "bool"
 		c.Op = "=="
 		if negated {
 			c.RHS = "false"
+			c.RHSSymbol = "false"
 			c.Source = fmt.Sprintf("!%s", c.LHS)
 		} else {
 			c.RHS = "true"
+			c.RHSSymbol = "true"
 			c.Source = c.LHS
 		}
 	default:
+		c.LHSValue = cond
+		c.LHSSymbol = ValueSymbol(cond)
 		name := resolveOperandDisplayName(cond, nil, currPkg)
 		c.LHS = name
 		c.LHSType = resolveTypeName(cond.Type())
 		c.Op = "=="
 		if negated {
 			c.RHS = "false"
+			c.RHSSymbol = "false"
 			c.Source = fmt.Sprintf("!(%s)", name)
 		} else {
 			c.RHS = "true"
+			c.RHSSymbol = "true"
 			c.Source = name
 		}
 	}
@@ -356,4 +390,99 @@ func formatCall(call *ssa.Call) string {
 		return fmt.Sprintf("%s(...)", fn.Name())
 	}
 	return call.String()
+}
+
+// ValueSymbol returns a canonical, deterministic SMT symbol for an ssa.Value.
+func ValueSymbol(v ssa.Value) string {
+	if v == nil {
+		return ""
+	}
+	switch val := v.(type) {
+	case *ssa.Const:
+		if val.IsNil() || val.Value == nil {
+			return "nil"
+		}
+		if val.Value.Kind() == constant.Bool {
+			if constant.BoolVal(val.Value) {
+				return "true"
+			}
+			return "false"
+		}
+		if val.Value.Kind() == constant.Int {
+			return val.Value.String()
+		}
+		if val.Value.Kind() == constant.String {
+			return fmt.Sprintf("%q", constant.StringVal(val.Value))
+		}
+		return val.Value.String()
+	case *ssa.Parameter:
+		return fmt.Sprintf("param_%s", SanitizeIdent(val.Name()))
+	case *ssa.FreeVar:
+		return fmt.Sprintf("freevar_%s", SanitizeIdent(val.Name()))
+	case *ssa.Global:
+		return fmt.Sprintf("global_%s", SanitizeIdent(val.Name()))
+	}
+
+	// For instructions that are ssa.Values
+	if instr, ok := v.(ssa.Instruction); ok && instr.Block() != nil {
+		b := instr.Block()
+		for i, item := range b.Instrs {
+			if item == instr {
+				return fmt.Sprintf("val_b%d_i%d", b.Index, i)
+			}
+		}
+	}
+
+	return fmt.Sprintf("val_%s", SanitizeIdent(v.Name()))
+}
+
+// ExtractSliceFromLen inspects v to determine if it is a call to built-in len(slice).
+// If so, returns the underlying slice ssa.Value, unwrapping interface/type conversions.
+func ExtractSliceFromLen(v ssa.Value) ssa.Value {
+	if v == nil {
+		return nil
+	}
+	call, ok := v.(*ssa.Call)
+	if !ok {
+		return nil
+	}
+	if builtin, ok := call.Call.Value.(*ssa.Builtin); ok && builtin.Name() == "len" && len(call.Call.Args) > 0 {
+		arg := call.Call.Args[0]
+		for {
+			switch u := arg.(type) {
+			case *ssa.ChangeType:
+				arg = u.X
+			case *ssa.ChangeInterface:
+				arg = u.X
+			case *ssa.MakeInterface:
+				arg = u.X
+			default:
+				return arg
+			}
+		}
+	}
+	return nil
+}
+
+// SanitizeIdent cleans an identifier for SMT variable naming.
+func SanitizeIdent(name string) string {
+	r := strings.NewReplacer(
+		".", "_",
+		"[", "_",
+		"]", "_",
+		"(", "_",
+		")", "_",
+		"#", "_",
+		" ", "_",
+		"-", "_",
+		",", "_",
+		"*", "ptr_",
+		":", "_",
+		"/", "_",
+	)
+	res := r.Replace(name)
+	for strings.Contains(res, "__") {
+		res = strings.ReplaceAll(res, "__", "_")
+	}
+	return strings.Trim(res, "_")
 }

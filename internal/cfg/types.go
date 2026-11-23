@@ -1,5 +1,7 @@
 package cfg
 
+import "golang.org/x/tools/go/ssa"
+
 // Condition represents a single branch predicate along an execution path.
 type Condition struct {
 	Raw        string `json:"raw"`
@@ -10,6 +12,13 @@ type Condition struct {
 	LHSType    string `json:"lhs_type"`
 	Negated    bool   `json:"negated"`
 	SourceLine int    `json:"source_line"`
+
+	// Canonical SSA Value Identity (Internal to Analysis & SMT)
+	LHSValue   ssa.Value `json:"-"`
+	RHSValue   ssa.Value `json:"-"`
+	SliceValue ssa.Value `json:"-"` // If condition tests len(slice), the underlying slice value
+	LHSSymbol  string    `json:"lhs_symbol,omitempty"`
+	RHSSymbol  string    `json:"rhs_symbol,omitempty"`
 }
 
 // ExecutionPath represents one root-to-leaf traversal of the CFG.

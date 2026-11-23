@@ -60,13 +60,13 @@ func checkNilDereferences(ctx context.Context, fn *ssa.Function, paths []cfg.Exe
 					effectiveVal = reachingVal
 				}
 
-				if hasNilGuard(path.Conditions, ptrName) {
+				if hasNilGuard(path.Conditions, effectiveVal, ptrName) {
 					continue
 				}
 
 				// Formulate SMT check: path.Conditions AND (ptr == nil)
 				invariants := findRelationalInvariants(fn, effectiveVal, path.Conditions)
-				smtScript := buildNilCheckSMT(path.Conditions, ptrName, invariants)
+				smtScript := buildNilCheckSMT(path.Conditions, effectiveVal, ptrName, invariants)
 				res, model, err := smt.CheckSATWithModel(ctx, smtScript)
 				if err != nil || res != smt.Sat {
 					// debug
@@ -455,14 +455,40 @@ func checkPathReachingValue(fn *ssa.Function, path cfg.ExecutionPath, instr ssa.
 	return false, reachingVal
 }
 
-func hasNilGuard(conditions []cfg.Condition, ptrName string) bool {
+func hasNilGuard(conditions []cfg.Condition, ptrVal ssa.Value, ptrName string) bool {
+	ptrSym := ""
+	if ptrVal != nil {
+		ptrSym = cfg.ValueSymbol(ptrVal)
+	}
+
 	clean := strings.TrimPrefix(ptrName, "*")
 	for _, c := range conditions {
-		lhsClean := strings.TrimPrefix(c.LHS, "*")
+		isGuardingPtr := false
+
+		// 1. Exact SSA Value pointer identity
+		if ptrVal != nil && c.LHSValue != nil && c.LHSValue == ptrVal {
+			isGuardingPtr = true
+		} else if ptrSym != "" && c.LHSSymbol == ptrSym {
+			// 2. Canonical SMT symbol identity
+			isGuardingPtr = true
+		} else {
+			// 3. Fallback: string matching
+			lhsClean := strings.TrimPrefix(c.LHS, "*")
+			if lhsClean == clean {
+				isGuardingPtr = true
+			}
+		}
+
+		if !isGuardingPtr {
+			continue
+		}
+
 		// A guard for pointer X must test X == nil or X != nil directly,
 		// NOT a nested subfield (e.g. X.Child != nil requires X to already be non-nil)
-		if lhsClean == clean && (c.RHS == "nil" || strings.Contains(c.Source, "nil")) {
-			return true
+		if c.RHS == "nil" || c.RHSSymbol == "nil" || strings.Contains(c.Source, "nil") {
+			if c.Op == "!=" || c.Op == "NEQ" {
+				return true
+			}
 		}
 	}
 	return false
@@ -493,10 +519,17 @@ func findRelationalInvariants(fn *ssa.Function, ptrVal ssa.Value, pathConditions
 		return nil
 	}
 
-	ptrName := cfg.ResolveOperandName(ptrVal)
-	cleanPtr := smt.SanitizeName(ptrName)
-	errName := cfg.ResolveOperandName(errVal)
-	cleanErr := smt.SanitizeName(errName)
+	ptrSym := cfg.ValueSymbol(ptrVal)
+	if ptrSym == "" {
+		ptrSym = smt.SanitizeName(cfg.ResolveOperandName(ptrVal))
+	}
+	cleanPtr := smt.SanitizeName(ptrSym)
+
+	errSym := cfg.ValueSymbol(errVal)
+	if errSym == "" {
+		errSym = smt.SanitizeName(cfg.ResolveOperandName(errVal))
+	}
+	cleanErr := smt.SanitizeName(errSym)
 
 	if cleanPtr == "" || cleanErr == "" {
 		return nil
@@ -579,14 +612,19 @@ func findCallErrorValue(call *ssa.Call) ssa.Value {
 	return nil
 }
 
-func buildNilCheckSMT(conditions []cfg.Condition, ptrName string, invariants []string) string {
+func buildNilCheckSMT(conditions []cfg.Condition, ptrVal ssa.Value, ptrName string, invariants []string) string {
 	script := smt.TranslateWithInvariants(conditions, invariants)
 	script = strings.TrimSpace(script)
 	script = strings.TrimSuffix(script, "(check-sat)")
 	script = strings.TrimSpace(script)
 
-	// Append nil assertion
-	cleanVar := smt.SanitizeName(ptrName)
+	cleanVar := ""
+	if ptrVal != nil {
+		cleanVar = cfg.ValueSymbol(ptrVal)
+	}
+	if cleanVar == "" {
+		cleanVar = smt.SanitizeName(ptrName)
+	}
 
 	var b strings.Builder
 	b.WriteString(script)

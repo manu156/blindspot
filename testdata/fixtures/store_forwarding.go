@@ -60,3 +60,16 @@ func BadEscapedAddress() string {
 	externalMutator(&req)
 	return req.UserID
 }
+
+// SafeSliceAccess checks len(items) == 0 before accessing items[0].
+func SafeSliceAccess(items []string) string {
+	if len(items) == 0 {
+		return ""
+	}
+	return items[0]
+}
+
+// BadSliceAccess accesses items[0] without a length check.
+func BadSliceAccess(items []string) string {
+	return items[0]
+}

@@ -35,7 +35,7 @@ func checkBoundsOutOfRange(ctx context.Context, fn *ssa.Function, paths []cfg.Ex
 		}
 
 		for _, instr := range block.Instrs {
-			targetArr, targetIdx, line, arrVal := extractIndexAccess(fn, instr)
+			targetArr, targetIdx, line, arrVal, idxVal := extractIndexAccess(fn, instr)
 			if targetArr == "" || targetIdx == "" || line == 0 {
 				continue
 			}
@@ -62,12 +62,12 @@ func checkBoundsOutOfRange(ctx context.Context, fn *ssa.Function, paths []cfg.Ex
 			var triggeringPayload map[string]any
 
 			for _, path := range traversingPaths {
-				if hasLengthGuard(path.Conditions, targetArr, targetIdx) {
+				if hasLengthGuard(path.Conditions, arrVal, idxVal, targetArr, targetIdx) {
 					continue
 				}
 
 				// Formulate SMT check: path.Conditions AND (len(targetArr) <= targetIdx)
-				smtScript := buildBoundsCheckSMT(path.Conditions, targetArr, targetIdx)
+				smtScript := buildBoundsCheckSMT(path.Conditions, arrVal, idxVal, targetArr, targetIdx)
 				res, model, err := smt.CheckSATWithModel(ctx, smtScript)
 				if err == nil && res == smt.Sat {
 					vulnerablePaths = append(vulnerablePaths, path.ID)
@@ -108,10 +108,10 @@ func checkBoundsOutOfRange(ctx context.Context, fn *ssa.Function, paths []cfg.Ex
 	return issues
 }
 
-func extractIndexAccess(fn *ssa.Function, instr ssa.Instruction) (string, string, int, ssa.Value) {
+func extractIndexAccess(fn *ssa.Function, instr ssa.Instruction) (string, string, int, ssa.Value, ssa.Value) {
 	pos := instr.Pos()
 	if !pos.IsValid() {
-		return "", "", 0, nil
+		return "", "", 0, nil, nil
 	}
 	line := fn.Prog.Fset.Position(pos).Line
 
@@ -120,24 +120,24 @@ func extractIndexAccess(fn *ssa.Function, instr ssa.Instruction) (string, string
 		if isIndexable(v.X.Type()) {
 			arr := cfg.ResolveOperandName(v.X)
 			idx := resolveIndexString(v.Index)
-			return arr, idx, line, v.X
+			return arr, idx, line, v.X, v.Index
 		}
 	case *ssa.Index:
 		if isIndexable(v.X.Type()) {
 			arr := cfg.ResolveOperandName(v.X)
 			idx := resolveIndexString(v.Index)
-			return arr, idx, line, v.X
+			return arr, idx, line, v.X, v.Index
 		}
 	case *ssa.Lookup:
 		// Slices/strings lookup
 		if isIndexable(v.X.Type()) {
 			arr := cfg.ResolveOperandName(v.X)
 			idx := resolveIndexString(v.Index)
-			return arr, idx, line, v.X
+			return arr, idx, line, v.X, v.Index
 		}
 	}
 
-	return "", "", 0, nil
+	return "", "", 0, nil, nil
 }
 
 func isIndexable(t types.Type) bool {
@@ -173,42 +173,117 @@ func resolveIndexString(v ssa.Value) string {
 	return v.Name()
 }
 
-func hasLengthGuard(conditions []cfg.Condition, arrName string, idxStr string) bool {
-	cleanArr := strings.TrimPrefix(arrName, "*")
+func hasLengthGuard(conditions []cfg.Condition, arrVal ssa.Value, idxVal ssa.Value, arrName string, idxStr string) bool {
+	targetIdxInt, err := strconv.Atoi(idxStr)
+	hasIntIdx := err == nil
+
+	arrSym := ""
+	if arrVal != nil {
+		arrSym = cfg.ValueSymbol(arrVal)
+	}
+
+	idxSym := ""
+	if idxVal != nil {
+		idxSym = cfg.ValueSymbol(idxVal)
+	}
+
 	for _, c := range conditions {
-		src := c.Source
-		// e.g. len(items) > 0, len(items) != 0, len(items) >= 1
-		if strings.Contains(src, "len("+cleanArr+")") || strings.Contains(c.LHS, cleanArr) {
-			if c.Op == ">" || c.Op == "!=" || c.Op == ">=" {
+		// Case A: Index variable upper-bound check: e.g. for loop condition "idx < len(arr)"
+		if (c.Op == "<" || c.Op == "LSS") && idxVal != nil && arrVal != nil {
+			if (c.LHSValue == idxVal || (idxSym != "" && c.LHSSymbol == idxSym)) &&
+				(c.SliceValue == arrVal || (arrSym != "" && c.RHSSymbol == "len_"+arrSym)) {
 				return true
+			}
+		}
+
+		isGuardingArray := false
+
+		// 1. Canonical SSA Value equality: condition constrained the exact same slice value
+		if arrVal != nil && c.SliceValue != nil && c.SliceValue == arrVal {
+			isGuardingArray = true
+		} else if arrSym != "" && c.LHSSymbol == "len_"+arrSym {
+			// 2. Canonical symbol identity
+			isGuardingArray = true
+		} else {
+			// 3. Fallback: string matching on cleaned array name
+			cleanArr := strings.TrimPrefix(arrName, "*")
+			if strings.Contains(c.Source, "len("+cleanArr+")") || strings.Contains(c.LHS, cleanArr) {
+				isGuardingArray = true
+			}
+		}
+
+		if !isGuardingArray {
+			continue
+		}
+
+		// Evaluate if the guard proves index validity:
+		// e.g. len(items) != 0, len(items) > 0, len(items) >= 1
+		if c.Op == "!=" || c.Op == "NEQ" {
+			if (c.RHS == "0" || c.RHSSymbol == "0") && hasIntIdx && targetIdxInt == 0 {
+				return true
+			}
+		}
+		if c.Op == ">" || c.Op == "GTR" {
+			if rhsInt, err := strconv.Atoi(c.RHS); err == nil {
+				if hasIntIdx && targetIdxInt <= rhsInt {
+					return true
+				}
+			}
+		}
+		if c.Op == ">=" || c.Op == "GEQ" {
+			if rhsInt, err := strconv.Atoi(c.RHS); err == nil {
+				if hasIntIdx && targetIdxInt < rhsInt {
+					return true
+				}
+			}
+		}
+		if c.Op == "==" || c.Op == "EQL" {
+			if rhsInt, err := strconv.Atoi(c.RHS); err == nil {
+				if hasIntIdx && targetIdxInt < rhsInt {
+					return true
+				}
 			}
 		}
 	}
 	return false
 }
 
-func buildBoundsCheckSMT(conditions []cfg.Condition, arrName string, idxStr string) string {
+func buildBoundsCheckSMT(conditions []cfg.Condition, arrVal ssa.Value, idxVal ssa.Value, arrName string, idxStr string) string {
 	script := smt.TranslateToSMT(conditions)
 	var b strings.Builder
 	b.WriteString(script)
 
-	cleanArr := strings.ReplaceAll(arrName, ".", "_")
-	cleanArr = strings.TrimPrefix(cleanArr, "*")
+	cleanArr := ""
+	if arrVal != nil {
+		cleanArr = cfg.ValueSymbol(arrVal)
+	}
+	if cleanArr == "" {
+		cleanArr = strings.ReplaceAll(arrName, ".", "_")
+		cleanArr = strings.TrimPrefix(cleanArr, "*")
+		cleanArr = smt.SanitizeName(cleanArr)
+	}
 
-	if !strings.Contains(script, "len_"+cleanArr) {
-		b.WriteString(fmt.Sprintf("(declare-const len_%s Int)\n", cleanArr))
-		b.WriteString(fmt.Sprintf("(assert (>= len_%s 0))\n", cleanArr))
+	lenVar := "len_" + cleanArr
+	if !strings.Contains(script, lenVar) {
+		b.WriteString(fmt.Sprintf("(declare-const %s Int)\n", lenVar))
+		b.WriteString(fmt.Sprintf("(assert (>= %s 0))\n", lenVar))
 	}
 
 	if idx, err := strconv.Atoi(idxStr); err == nil {
-		// Constant index (e.g. items[0] requires len > 0)
-		b.WriteString(fmt.Sprintf("(assert (<= len_%s %d))\n", cleanArr, idx))
+		// Constant index (e.g. items[0] requires len > 0, so vulnerable when len <= idx)
+		b.WriteString(fmt.Sprintf("(assert (<= %s %d))\n", lenVar, idx))
 	} else {
-		cleanIdx := strings.ReplaceAll(idxStr, ".", "_")
+		cleanIdx := ""
+		if idxVal != nil {
+			cleanIdx = cfg.ValueSymbol(idxVal)
+		}
+		if cleanIdx == "" {
+			cleanIdx = smt.SanitizeName(idxStr)
+		}
 		if !strings.Contains(script, cleanIdx) {
 			b.WriteString(fmt.Sprintf("(declare-const %s Int)\n", cleanIdx))
 		}
-		b.WriteString(fmt.Sprintf("(assert (or (< %s 0) (>= %s len_%s)))\n", cleanIdx, cleanIdx, cleanArr))
+		b.WriteString(fmt.Sprintf("(assert (or (< %s 0) (>= %s %s)))\n", cleanIdx, cleanIdx, lenVar))
 	}
 
 	b.WriteString("(check-sat)\n(get-model)\n")
