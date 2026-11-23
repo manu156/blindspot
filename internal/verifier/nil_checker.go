@@ -52,12 +52,20 @@ func checkNilDereferences(ctx context.Context, fn *ssa.Function, paths []cfg.Exe
 			var triggeringPayload map[string]any
 
 			for _, path := range traversingPaths {
+				// Path-sensitive store forwarding: check if pointer was loaded from a local cell on this path
+				effectiveVal := ptrVal
+				if isPathSafe, reachingVal := checkPathReachingValue(fn, path, instr, ptrVal); isPathSafe {
+					continue
+				} else if reachingVal != nil {
+					effectiveVal = reachingVal
+				}
+
 				if hasNilGuard(path.Conditions, ptrName) {
 					continue
 				}
 
 				// Formulate SMT check: path.Conditions AND (ptr == nil)
-				invariants := findRelationalInvariants(fn, ptrVal, path.Conditions)
+				invariants := findRelationalInvariants(fn, effectiveVal, path.Conditions)
 				smtScript := buildNilCheckSMT(path.Conditions, ptrName, invariants)
 				res, model, err := smt.CheckSATWithModel(ctx, smtScript)
 				if err != nil || res != smt.Sat {
@@ -184,15 +192,9 @@ func isGuaranteedNonNull(fn *ssa.Function, val ssa.Value) bool {
 	if _, isGlobal := val.(*ssa.Global); isGlobal {
 		return true
 	}
-	// 2. Unwrapped pointer base: stack allocation (*ssa.Alloc) or static Global is never nil
-	root := unwrapPointerBase(val)
-	if root != nil {
-		if _, isAlloc := root.(*ssa.Alloc); isAlloc {
-			return true
-		}
-		if _, isGlobal := root.(*ssa.Global); isGlobal {
-			return true
-		}
+	// 2. Direct object allocation (*ssa.Alloc of non-pointer type, e.g. new(Struct) or var s Struct) is never nil
+	if isDirectObjectAlloc(val) {
+		return true
 	}
 	// 3. Parameter guaranteed non-nil by framework container contract (HTTP, RPC, CLI)
 	if IsContainerInjectedParameter(fn, val) {
@@ -205,42 +207,252 @@ func isGuaranteedNonNull(fn *ssa.Function, val ssa.Value) bool {
 	return false
 }
 
-func unwrapPointerBase(v ssa.Value) ssa.Value {
-	visited := make(map[ssa.Value]bool)
+// isDirectObjectAlloc returns true if v is an allocation of a non-pointer object (e.g. struct, array, basic type).
+// The memory address of such an allocation is guaranteed non-nil by the Go runtime.
+// Variable storage cells (type **T) return false because the value stored inside them can be nil.
+func isDirectObjectAlloc(v ssa.Value) bool {
+	if v == nil {
+		return false
+	}
 	curr := v
-	for curr != nil && !visited[curr] {
-		visited[curr] = true
+	for {
 		switch u := curr.(type) {
-		case *ssa.UnOp:
-			if u.Op == token.MUL {
-				if alloc, ok := u.X.(*ssa.Alloc); ok && alloc.Referrers() != nil {
-					for _, ref := range *alloc.Referrers() {
-						if store, ok := ref.(*ssa.Store); ok && store.Addr == alloc {
-							curr = store.Val
-							break
-						}
-					}
-					if curr != u {
-						continue
-					}
-				}
-				curr = u.X
-				continue
-			}
+		case *ssa.ChangeType:
 			curr = u.X
-		case *ssa.FieldAddr:
+		case *ssa.ChangeInterface:
 			curr = u.X
+		default:
+			goto done
+		}
+	}
+done:
+	alloc, ok := curr.(*ssa.Alloc)
+	if !ok {
+		return false
+	}
+	ptr, ok := alloc.Type().Underlying().(*types.Pointer)
+	if !ok {
+		return false
+	}
+	// If ptr.Elem() is a pointer, alloc is a cell (**T) holding a pointer variable, not the object itself.
+	_, elemIsPtr := ptr.Elem().Underlying().(*types.Pointer)
+	return !elemIsPtr
+}
+
+// isConstNil returns true if v is an explicit nil constant.
+func isConstNil(v ssa.Value) bool {
+	if v == nil {
+		return false
+	}
+	if c, ok := v.(*ssa.Const); ok && c.IsNil() {
+		return true
+	}
+	return false
+}
+
+// extractCellFromLoad inspects v to determine if it is a load (*cell) from a local variable storage cell (*ssa.Alloc).
+func extractCellFromLoad(v ssa.Value) *ssa.Alloc {
+	curr := v
+	for curr != nil {
+		switch u := curr.(type) {
 		case *ssa.ChangeType:
 			curr = u.X
 		case *ssa.ChangeInterface:
 			curr = u.X
 		case *ssa.MakeInterface:
 			curr = u.X
+		case *ssa.Slice:
+			curr = u.X
+		case *ssa.UnOp:
+			if u.Op == token.MUL {
+				if alloc, ok := u.X.(*ssa.Alloc); ok {
+					return alloc
+				}
+			}
+			return nil
 		default:
-			return curr
+			return nil
 		}
 	}
-	return curr
+	return nil
+}
+
+// valueContainsCell checks whether val references cell directly or through interface/type conversions.
+func valueContainsCell(val ssa.Value, cell *ssa.Alloc) bool {
+	if val == nil || cell == nil {
+		return false
+	}
+	if val == cell {
+		return true
+	}
+	switch u := val.(type) {
+	case *ssa.MakeInterface:
+		return valueContainsCell(u.X, cell)
+	case *ssa.ChangeType:
+		return valueContainsCell(u.X, cell)
+	case *ssa.ChangeInterface:
+		return valueContainsCell(u.X, cell)
+	case *ssa.Slice:
+		return valueContainsCell(u.X, cell)
+	}
+	return false
+}
+
+// isCellEscaped checks if instr passes cell by address to an external call or stores its address.
+func isCellEscaped(instr ssa.Instruction, cell *ssa.Alloc) bool {
+	switch v := instr.(type) {
+	case ssa.CallInstruction:
+		callCommon := v.Common()
+		if callCommon == nil {
+			return false
+		}
+		for _, arg := range callCommon.Args {
+			if valueContainsCell(arg, cell) {
+				return true
+			}
+		}
+	case *ssa.Store:
+		// If cell itself is stored into another memory location (e.g. *heapPtr = cell)
+		if valueContainsCell(v.Val, cell) {
+			return true
+		}
+	case *ssa.Send:
+		if valueContainsCell(v.X, cell) {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveReachingValue traces backwards from targetInstr along the execution path
+// to find the most recent value stored into cell.
+// Returns:
+//   reachingVal: the stored value, or nil if uninitialized
+//   ok: true if reaching value was found or cell was uninitialized; false if cell escaped
+func ResolveReachingValue(fn *ssa.Function, path cfg.ExecutionPath, targetInstr ssa.Instruction, cell *ssa.Alloc) (ssa.Value, bool) {
+	if cell == nil || targetInstr == nil || len(path.BlockIDs) == 0 {
+		return nil, false
+	}
+
+	targetBlock := targetInstr.Block()
+	if targetBlock == nil {
+		return nil, false
+	}
+
+	targetIdxInPath := -1
+	for i := len(path.BlockIDs) - 1; i >= 0; i-- {
+		if path.BlockIDs[i] == targetBlock.Index {
+			targetIdxInPath = i
+			break
+		}
+	}
+	if targetIdxInPath < 0 {
+		return nil, false
+	}
+
+	for pIdx := targetIdxInPath; pIdx >= 0; pIdx-- {
+		bID := path.BlockIDs[pIdx]
+		if bID < 0 || bID >= len(fn.Blocks) {
+			continue
+		}
+		b := fn.Blocks[bID]
+		if b == nil {
+			continue
+		}
+
+		startInstrIdx := len(b.Instrs) - 1
+		if pIdx == targetIdxInPath {
+			for i, instr := range b.Instrs {
+				if instr == targetInstr {
+					startInstrIdx = i - 1
+					break
+				}
+			}
+		}
+
+		for i := startInstrIdx; i >= 0; i-- {
+			instr := b.Instrs[i]
+
+			if store, ok := instr.(*ssa.Store); ok {
+				if store.Addr == cell {
+					return store.Val, true
+				}
+			}
+
+			if isCellEscaped(instr, cell) {
+				return nil, false
+			}
+		}
+	}
+
+	// Traversed back to entry without any store -> cell holds zero value (nil for pointers)
+	return nil, true
+}
+
+// resolvePhiOnPath selects the edge value corresponding to the predecessor block on path.
+func resolvePhiOnPath(phi *ssa.Phi, path cfg.ExecutionPath) ssa.Value {
+	if phi == nil || phi.Block() == nil || len(path.BlockIDs) < 2 {
+		return nil
+	}
+	phiBlockIdx := phi.Block().Index
+	for i := len(path.BlockIDs) - 1; i >= 1; i-- {
+		if path.BlockIDs[i] == phiBlockIdx {
+			predID := path.BlockIDs[i-1]
+			for k, pred := range phi.Block().Preds {
+				if pred.Index == predID && k < len(phi.Edges) {
+					return phi.Edges[k]
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// checkPathReachingValue performs path-sensitive store forwarding for ptrVal loaded from a cell
+// or resolved from an SSA Phi node.
+// If reaching value is a direct object allocation, returns (true, reachingVal) indicating safe.
+// If reaching value is an explicit nil or other SSA value, returns (false, reachingVal).
+func checkPathReachingValue(fn *ssa.Function, path cfg.ExecutionPath, instr ssa.Instruction, ptrVal ssa.Value) (bool, ssa.Value) {
+	// Case 1: ptrVal is an SSA Phi node
+	if phi, ok := ptrVal.(*ssa.Phi); ok {
+		edgeVal := resolvePhiOnPath(phi, path)
+		if edgeVal != nil {
+			if isDirectObjectAlloc(edgeVal) {
+				return true, edgeVal
+			}
+			if isConstNil(edgeVal) {
+				return false, edgeVal
+			}
+			return false, edgeVal
+		}
+	}
+
+	// Case 2: ptrVal was loaded from a local memory cell (*ssa.Alloc)
+	cell := extractCellFromLoad(ptrVal)
+	if cell == nil {
+		return false, nil
+	}
+
+	reachingVal, ok := ResolveReachingValue(fn, path, instr, cell)
+	if !ok {
+		// Could not determine reaching value (e.g. cell escaped to call)
+		return false, nil
+	}
+
+	if reachingVal == nil {
+		// Cell was uninitialized on this path -> nil
+		return false, nil
+	}
+
+	if isDirectObjectAlloc(reachingVal) {
+		return true, reachingVal
+	}
+
+	if isConstNil(reachingVal) {
+		return false, reachingVal
+	}
+
+	return false, reachingVal
 }
 
 func hasNilGuard(conditions []cfg.Condition, ptrName string) bool {

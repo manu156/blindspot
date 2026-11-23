@@ -278,6 +278,9 @@ func resolveOperandNameInternal(v ssa.Value, depth int, visited map[ssa.Value]bo
 	case *ssa.Call:
 		return formatCall(val)
 	case *ssa.Phi:
+		if val.Comment != "" {
+			return val.Comment
+		}
 		// Use the first non-temporary edge name
 		for _, edge := range val.Edges {
 			name := resolveOperandNameInternal(edge, depth+1, visited)
