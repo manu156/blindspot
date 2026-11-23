@@ -188,3 +188,49 @@ func TestStoreForwarding_AnswerGetUnreviewedPostPage(t *testing.T) {
 	}
 	t.Logf("GetUnreviewedPostPage verified safe at L72! Issues found in function: %d", len(issues))
 }
+
+func TestEmbeddedStruct_SafeValueEmbed(t *testing.T) {
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/store_forwarding.go", "SafeValueEmbed")
+	if err != nil {
+		t.Fatalf("failed to load function: %v", err)
+	}
+
+	paths := cfg.HarvestPaths(fn)
+	issues := checkNilDereferences(context.Background(), fn, paths)
+	if len(issues) != 0 {
+		t.Fatalf("expected 0 issues for SafeValueEmbed, got %d: %+v", len(issues), issues)
+	}
+}
+
+func TestEmbeddedStruct_BadPointerEmbed(t *testing.T) {
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/store_forwarding.go", "BadPointerEmbed")
+	if err != nil {
+		t.Fatalf("failed to load function: %v", err)
+	}
+
+	paths := cfg.HarvestPaths(fn)
+	issues := checkNilDereferences(context.Background(), fn, paths)
+	if len(issues) == 0 {
+		t.Fatalf("expected nil dereference issue for BadPointerEmbed, got 0")
+	}
+	t.Logf("BadPointerEmbed correctly caught defect: %+v", issues[0])
+}
+
+func TestEmbeddedStruct_AnswerAddQuestion(t *testing.T) {
+	fn, err := cfg.LoadFunction("../../testdata/repos/answer/internal/controller/question_controller.go", "(*QuestionController).AddQuestion")
+	if err != nil {
+		fn, err = cfg.LoadFunction("../../testdata/repos/answer/internal/controller/question_controller.go", "AddQuestion")
+		if err != nil {
+			t.Fatalf("failed to load function: %v", err)
+		}
+	}
+
+	paths := cfg.HarvestPaths(fn)
+	issues := checkNilDereferences(context.Background(), fn, paths)
+	for _, issue := range issues {
+		if issue.Line == 453 {
+			t.Fatalf("regression: AddQuestion L453 flagged as nil dereference: %+v", issue)
+		}
+	}
+	t.Logf("AddQuestion L453 verified safe (no false positive)! Total nil issues in func: %d", len(issues))
+}

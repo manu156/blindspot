@@ -126,13 +126,14 @@ func extractPointerAccess(fn *ssa.Function, instr ssa.Instruction) (string, int,
 	var targetVal ssa.Value
 	switch v := instr.(type) {
 	case *ssa.FieldAddr:
-		if isGuaranteedNonNull(fn, v.X) {
+		root := unwrapFieldAddrRoot(v.X)
+		if isGuaranteedNonNull(fn, root) {
 			return "", 0, nil
 		}
 		// Alloc is stack-allocated memory (e.g. var x Struct), which is never nil
-		if _, isAlloc := v.X.(*ssa.Alloc); !isAlloc && isPointer(v.X.Type()) {
-			target = cfg.ResolveOperandName(v.X)
-			targetVal = v.X
+		if _, isAlloc := root.(*ssa.Alloc); !isAlloc && isPointer(root.Type()) {
+			target = cfg.ResolveOperandName(root)
+			targetVal = root
 		}
 	case *ssa.Field:
 		if isGuaranteedNonNull(fn, v.X) {
@@ -184,24 +185,63 @@ func isPointer(t types.Type) bool {
 	return isPtr
 }
 
+// unwrapFieldAddrRoot unwraps a chain of *ssa.FieldAddr to find the root base value.
+// In Go, computing &base.Field produces an interior pointer (base + offset).
+// When accessing embedded value structs (e.g. req.CanAdd where QuestionPermission is embedded by value),
+// Go SSA generates a chain of *ssa.FieldAddr without intermediate memory loads.
+// The entire chain dereferences the root base object; interior addresses cannot be independently nil.
+func unwrapFieldAddrRoot(v ssa.Value) ssa.Value {
+	curr := v
+	for {
+		switch u := curr.(type) {
+		case *ssa.FieldAddr:
+			curr = u.X
+		case *ssa.ChangeType:
+			curr = u.X
+		case *ssa.ChangeInterface:
+			curr = u.X
+		default:
+			return curr
+		}
+	}
+}
+
 func isGuaranteedNonNull(fn *ssa.Function, val ssa.Value) bool {
 	if val == nil {
 		return false
 	}
+	curr := val
+	for {
+		switch u := curr.(type) {
+		case *ssa.ChangeType:
+			curr = u.X
+		case *ssa.ChangeInterface:
+			curr = u.X
+		default:
+			goto done
+		}
+	}
+done:
 	// 1. Package-level globals and package functions are static data segment addresses, never nil
-	if _, isGlobal := val.(*ssa.Global); isGlobal {
+	if _, isGlobal := curr.(*ssa.Global); isGlobal {
 		return true
 	}
 	// 2. Direct object allocation (*ssa.Alloc of non-pointer type, e.g. new(Struct) or var s Struct) is never nil
-	if isDirectObjectAlloc(val) {
+	if isDirectObjectAlloc(curr) {
 		return true
 	}
-	// 3. Parameter guaranteed non-nil by framework container contract (HTTP, RPC, CLI)
-	if IsContainerInjectedParameter(fn, val) {
+	// 3. Interior pointer of a guaranteed non-null base struct:
+	// In Go, computing &base.Field produces an interior pointer (base + offset).
+	// If base is guaranteed non-null, its interior address cannot be nil.
+	if fa, isFieldAddr := curr.(*ssa.FieldAddr); isFieldAddr {
+		return isGuaranteedNonNull(fn, fa.X)
+	}
+	// 4. Parameter guaranteed non-nil by framework container contract (HTTP, RPC, CLI)
+	if IsContainerInjectedParameter(fn, curr) {
 		return true
 	}
-	// 4. Receiver guaranteed non-nil by framework contract or package constructor
-	if IsContractProtectedReceiver(fn, val) {
+	// 5. Receiver guaranteed non-nil by framework contract or package constructor
+	if IsContractProtectedReceiver(fn, curr) {
 		return true
 	}
 	return false

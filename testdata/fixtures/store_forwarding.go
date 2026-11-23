@@ -73,3 +73,36 @@ func SafeSliceAccess(items []string) string {
 func BadSliceAccess(items []string) string {
 	return items[0]
 }
+
+// EmbeddedValuePermission is a struct embedded by value.
+type EmbeddedValuePermission struct {
+	CanAdd bool
+}
+
+// RequestWithValueEmbed embeds EmbeddedValuePermission by value.
+type RequestWithValueEmbed struct {
+	Title string
+	EmbeddedValuePermission
+}
+
+// SafeValueEmbed accesses a field inside an embedded value struct.
+// Because r is an allocated struct and EmbeddedValuePermission is embedded by value,
+// r.CanAdd is guaranteed non-nil.
+func SafeValueEmbed() bool {
+	r := &RequestWithValueEmbed{}
+	r.CanAdd = true
+	return r.CanAdd
+}
+
+// RequestWithPointerEmbed embeds EmbeddedValuePermission as a pointer.
+type RequestWithPointerEmbed struct {
+	Title string
+	*EmbeddedValuePermission
+}
+
+// BadPointerEmbed accesses a field inside an uninitialized embedded pointer struct.
+// Because r.EmbeddedValuePermission is nil, r.CanAdd causes a runtime panic.
+func BadPointerEmbed() bool {
+	r := &RequestWithPointerEmbed{}
+	return r.CanAdd
+}
