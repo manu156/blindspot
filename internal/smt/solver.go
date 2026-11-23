@@ -53,31 +53,25 @@ func CheckSATWithModel(ctx context.Context, smtScript string) (SolverResult, map
 		return Unknown, nil, nil
 	}
 
-	firstLine := strings.TrimSpace(lines[0])
-	var result SolverResult
-
-	switch firstLine {
-	case "sat":
-		result = Sat
-	case "unsat":
-		return Unsat, nil, nil
-	case "unknown":
-		return Unknown, nil, nil
-	default:
-		// Search in all lines in case comments or warnings precede result
-		for _, line := range lines {
-			t := strings.TrimSpace(line)
-			if t == "sat" {
-				result = Sat
-				break
-			}
-			if t == "unsat" {
-				return Unsat, nil, nil
-			}
-			if t == "unknown" {
-				return Unknown, nil, nil
-			}
+	var result SolverResult = Unknown
+	for i := len(lines) - 1; i >= 0; i-- {
+		t := strings.TrimSpace(lines[i])
+		if t == "sat" {
+			result = Sat
+			break
 		}
+		if t == "unsat" {
+			result = Unsat
+			break
+		}
+		if t == "unknown" {
+			result = Unknown
+			break
+		}
+	}
+
+	if result == Unsat {
+		return Unsat, nil, nil
 	}
 
 	if result != Sat {

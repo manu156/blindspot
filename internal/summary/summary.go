@@ -19,12 +19,15 @@ type FunctionSummary struct {
 	ConstantSliceLens map[int]int
 	// NonNullReturns records return indices guaranteed non-nil when error is nil.
 	NonNullReturns map[int]bool
+	// NonNullIfErrNil records return indices guaranteed non-nil when error is nil.
+	NonNullIfErrNil map[int]bool
 }
 
 // SummaryRegistry stores summaries for all analyzed functions.
 type SummaryRegistry struct {
 	summaries map[*ssa.Function]*FunctionSummary
 	byName    map[string]*FunctionSummary
+	Evaluator *DynamicEvaluator
 }
 
 // NewSummaryRegistry creates an empty summary registry.
@@ -72,6 +75,8 @@ func BuildProjectSummaries(prog *ssa.Program) *SummaryRegistry {
 	if prog == nil {
 		return reg
 	}
+
+	reg.Evaluator = NewDynamicEvaluator(reg, prog)
 
 	cg := cha.CallGraph(prog)
 	order := TopologicalOrder(cg)
@@ -135,6 +140,7 @@ func ExtractSummary(fn *ssa.Function, reg *SummaryRegistry) *FunctionSummary {
 		SliceLenFromParam: make(map[int]int),
 		ConstantSliceLens: make(map[int]int),
 		NonNullReturns:    make(map[int]bool),
+		NonNullIfErrNil:   make(map[int]bool),
 	}
 
 	paramOffset := 0

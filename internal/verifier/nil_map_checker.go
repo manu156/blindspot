@@ -71,7 +71,8 @@ func checkNilMapUpdates(ctx context.Context, fn *ssa.Function, paths []cfg.Execu
 					continue
 				}
 
-				smtScript := buildNilCheckSMT(path.Conditions, mapName)
+				invariants := findRelationalInvariants(fn, mapUp.Map, path.Conditions)
+				smtScript := buildNilCheckSMT(path.Conditions, mapName, invariants)
 				res, model, err := smt.CheckSATWithModel(ctx, smtScript)
 				if err == nil && res == smt.Sat {
 					vulnerablePaths = append(vulnerablePaths, path.ID)

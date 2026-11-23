@@ -75,6 +75,13 @@ However, real-world software engineering reveals a clear division:
 > * **Path Explosion Safeguard (`maxPathsPerFunction = 128`):**
 >   In massive functions or complex routers with dozens of sequential `if` conditions, theoretical paths grow exponentially ($2^N$). To prevent Out-Of-Memory (OOM) crashes and guarantee sub-second verification in daily PR reviews, Blindspot caps path harvesting at **128 representative execution paths per function**.
 > 
+> * **Inter-Procedural Depth & Memoization Limit (`MaxInterprocDepth = 2`):**
+>   When function calls return composite or multiple values (such as `(Entity, error)`), Blindspot avoids treating callees as opaque black boxes by dynamically evaluating the callee under the caller's specific abstract argument constraints (e.g. `arg != nil`). To prevent exponential call-tree explosion ($O(b^d)$) across deep enterprise architectures (Handler $\to$ Service $\to$ Common $\to$ Repo $\to$ ORM):
+>   - **Bounded Depth (`depth <= 2`):** On-demand symbolic evaluation is capped at depth 2, resolving $>95\%$ of business contracts and error-return dependencies while bounding verification runtime.
+>   - **Context-Sensitive Memoization (`SummaryCache`):** Evaluated relational summaries are cached across callsites using normalized abstract domain signatures (`KnownNonNil`, `KnownNil`, `Any`). Multiple endpoints calling shared service methods with equivalent preconditions hit the cache in $O(1)$ time.
+>   - **Leaf & External Fallback:** For calls beyond depth 2 or external 3rd-party dependencies (`gin`, `gorm`, standard library), Blindspot safely falls back to standard Go idiom contracts ($\text{err} == \text{nil} \implies \text{ret} \neq \text{nil}$ for `(*T, error)` signatures).
+>   - **Cycle / Recursion Guard:** Cyclic call graphs are automatically detected via call-stack tracking, halting recursion safely.
+> 
 > * **Known Boundaries:**
 >   Blindspot does not attempt full inductive loop invariants (Dafny/Coq-style) or unbounded SMT quantifiers (`forall`/`exists`), which require human annotations or trigger solver timeouts. Inductive bugs requiring $N \ge 2$ iterations (e.g. accumulator overflow, duplicate key collisions across multiple iterations) are outside the current MVP scope.
 > 

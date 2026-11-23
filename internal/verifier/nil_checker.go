@@ -57,7 +57,8 @@ func checkNilDereferences(ctx context.Context, fn *ssa.Function, paths []cfg.Exe
 				}
 
 				// Formulate SMT check: path.Conditions AND (ptr == nil)
-				smtScript := buildNilCheckSMT(path.Conditions, ptrName)
+				invariants := findRelationalInvariants(fn, ptrVal, path.Conditions)
+				smtScript := buildNilCheckSMT(path.Conditions, ptrName, invariants)
 				res, model, err := smt.CheckSATWithModel(ctx, smtScript)
 				if err != nil || res != smt.Sat {
 					// debug
@@ -179,15 +180,67 @@ func isGuaranteedNonNull(fn *ssa.Function, val ssa.Value) bool {
 	if val == nil {
 		return false
 	}
-	// 1. Parameter guaranteed non-nil by framework container contract (HTTP, RPC, CLI)
+	// 1. Package-level globals and package functions are static data segment addresses, never nil
+	if _, isGlobal := val.(*ssa.Global); isGlobal {
+		return true
+	}
+	// 2. Unwrapped pointer base: stack allocation (*ssa.Alloc) or static Global is never nil
+	root := unwrapPointerBase(val)
+	if root != nil {
+		if _, isAlloc := root.(*ssa.Alloc); isAlloc {
+			return true
+		}
+		if _, isGlobal := root.(*ssa.Global); isGlobal {
+			return true
+		}
+	}
+	// 3. Parameter guaranteed non-nil by framework container contract (HTTP, RPC, CLI)
 	if IsContainerInjectedParameter(fn, val) {
 		return true
 	}
-	// 2. Receiver guaranteed non-nil by framework contract or package constructor
+	// 4. Receiver guaranteed non-nil by framework contract or package constructor
 	if IsContractProtectedReceiver(fn, val) {
 		return true
 	}
 	return false
+}
+
+func unwrapPointerBase(v ssa.Value) ssa.Value {
+	visited := make(map[ssa.Value]bool)
+	curr := v
+	for curr != nil && !visited[curr] {
+		visited[curr] = true
+		switch u := curr.(type) {
+		case *ssa.UnOp:
+			if u.Op == token.MUL {
+				if alloc, ok := u.X.(*ssa.Alloc); ok && alloc.Referrers() != nil {
+					for _, ref := range *alloc.Referrers() {
+						if store, ok := ref.(*ssa.Store); ok && store.Addr == alloc {
+							curr = store.Val
+							break
+						}
+					}
+					if curr != u {
+						continue
+					}
+				}
+				curr = u.X
+				continue
+			}
+			curr = u.X
+		case *ssa.FieldAddr:
+			curr = u.X
+		case *ssa.ChangeType:
+			curr = u.X
+		case *ssa.ChangeInterface:
+			curr = u.X
+		case *ssa.MakeInterface:
+			curr = u.X
+		default:
+			return curr
+		}
+	}
+	return curr
 }
 
 func hasNilGuard(conditions []cfg.Condition, ptrName string) bool {
@@ -203,15 +256,129 @@ func hasNilGuard(conditions []cfg.Condition, ptrName string) bool {
 	return false
 }
 
-func buildNilCheckSMT(conditions []cfg.Condition, ptrName string) string {
-	script := smt.TranslateToSMT(conditions)
+func findRelationalInvariants(fn *ssa.Function, ptrVal ssa.Value, pathConditions []cfg.Condition) []string {
+	if ptrVal == nil {
+		return nil
+	}
+
+	sumReg := GetActiveSummaryRegistry()
+	if sumReg == nil || sumReg.Evaluator == nil {
+		return nil
+	}
+
+	call, retIdx := traceCallSource(ptrVal)
+	if call == nil {
+		return nil
+	}
+
+	relSummary := sumReg.Evaluator.EvaluateCall(context.Background(), call, pathConditions)
+	if relSummary == nil || !relSummary.NonNullIfErrNil[retIdx] {
+		return nil
+	}
+
+	errVal := findCallErrorValue(call)
+	if errVal == nil {
+		return nil
+	}
+
+	ptrName := cfg.ResolveOperandName(ptrVal)
+	cleanPtr := smt.SanitizeName(ptrName)
+	errName := cfg.ResolveOperandName(errVal)
+	cleanErr := smt.SanitizeName(errName)
+
+	if cleanPtr == "" || cleanErr == "" {
+		return nil
+	}
+
+	// Horn clause: either error occurred (cleanErr == true), or pointer is non-nil (cleanPtr_is_nil == false)
+	inv := fmt.Sprintf("(declare-const %s Bool)\n(declare-const %s_is_nil Bool)\n(assert (or %s (not %s_is_nil)))",
+		cleanErr, cleanPtr, cleanErr, cleanPtr)
+	return []string{inv}
+}
+
+func traceCallSource(v ssa.Value) (*ssa.Call, int) {
+	visited := make(map[ssa.Value]bool)
+	curr := v
+	for curr != nil && !visited[curr] {
+		visited[curr] = true
+		switch val := curr.(type) {
+		case *ssa.Extract:
+			if call, ok := val.Tuple.(*ssa.Call); ok {
+				return call, val.Index
+			}
+			curr = val.Tuple
+		case *ssa.Call:
+			return val, 0
+		case *ssa.UnOp:
+			if val.Op == token.MUL {
+				if alloc, ok := val.X.(*ssa.Alloc); ok && alloc.Referrers() != nil {
+					for _, ref := range *alloc.Referrers() {
+						if store, ok := ref.(*ssa.Store); ok && store.Addr == alloc {
+							curr = store.Val
+							break
+						}
+					}
+					if curr != val {
+						continue
+					}
+				}
+				curr = val.X
+				continue
+			}
+			curr = val.X
+		case *ssa.ChangeType:
+			curr = val.X
+		case *ssa.ChangeInterface:
+			curr = val.X
+		case *ssa.MakeInterface:
+			curr = val.X
+		default:
+			return nil, -1
+		}
+	}
+	return nil, -1
+}
+
+func findCallErrorValue(call *ssa.Call) ssa.Value {
+	if call == nil {
+		return nil
+	}
+	if call.Referrers() != nil {
+		for _, ref := range *call.Referrers() {
+			if ext, ok := ref.(*ssa.Extract); ok {
+				if strings.Contains(ext.Type().String(), "error") {
+					return ext
+				}
+			}
+		}
+	}
+	if call.Block() != nil {
+		for _, instr := range call.Block().Instrs {
+			if ext, ok := instr.(*ssa.Extract); ok && ext.Tuple == call {
+				if strings.Contains(ext.Type().String(), "error") {
+					return ext
+				}
+			}
+		}
+	}
+	if strings.Contains(call.Type().String(), "error") {
+		return call
+	}
+	return nil
+}
+
+func buildNilCheckSMT(conditions []cfg.Condition, ptrName string, invariants []string) string {
+	script := smt.TranslateWithInvariants(conditions, invariants)
+	script = strings.TrimSpace(script)
+	script = strings.TrimSuffix(script, "(check-sat)")
+	script = strings.TrimSpace(script)
 
 	// Append nil assertion
-	cleanVar := strings.ReplaceAll(ptrName, ".", "_")
-	cleanVar = strings.TrimPrefix(cleanVar, "*")
+	cleanVar := smt.SanitizeName(ptrName)
 
 	var b strings.Builder
 	b.WriteString(script)
+	b.WriteString("\n")
 	// Declare the is_nil bool if not present
 	if !strings.Contains(script, cleanVar+"_is_nil") {
 		b.WriteString(fmt.Sprintf("(declare-const %s_is_nil Bool)\n", cleanVar))
