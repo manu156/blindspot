@@ -418,7 +418,7 @@ func (e *DynamicEvaluator) extractRelationalPostconditions(fn *ssa.Function, pat
 	}
 
 	// If no explicit returns were found (or it's external), apply standard Go idiom fallback
-	if len(summary.NonNullIfErrNil) == 0 {
+	if len(summary.NonNullIfErrNil) == 0 && errIdx != -1 {
 		summary = e.fallbackSummary(fn)
 	}
 
@@ -443,34 +443,9 @@ func (e *DynamicEvaluator) fallbackSummary(fn *ssa.Function) *RelationalSummary 
 			if isPtr && isErr {
 				summary.NonNullIfErrNil[0] = true
 			}
-		} else if results.Len() == 1 {
-			ret0 := results.At(0).Type()
-			if _, isPtr := ret0.Underlying().(*types.Pointer); isPtr {
-				pkgPath := ""
-				if fn.Pkg != nil && fn.Pkg.Pkg != nil {
-					pkgPath = fn.Pkg.Pkg.Path()
-				}
-				fnName := fn.Name()
-				if isStandardLibraryConstructor(pkgPath, fnName) {
-					summary.NonNullIfErrNil[0] = true
-				}
-			}
 		}
 	}
 	return summary
-}
-
-func isStandardLibraryConstructor(pkgPath, fnName string) bool {
-	if pkgPath == "os/exec" && (fnName == "Command" || fnName == "CommandContext") {
-		return true
-	}
-	if (pkgPath == "net/http" || pkgPath == "bytes" || pkgPath == "strings") && strings.HasPrefix(fnName, "New") {
-		return true
-	}
-	if pkgPath == "regexp" && strings.HasPrefix(fnName, "Must") {
-		return true
-	}
-	return false
 }
 
 func isGuaranteedNonNullReturn(v ssa.Value) bool {

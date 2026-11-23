@@ -244,17 +244,6 @@ done:
 	if IsContractProtectedReceiver(fn, curr) {
 		return true
 	}
-	// 6. Function return value guaranteed non-nil across all paths (e.g. constructor or allocator with no error return)
-	if call, retIdx := traceCallSource(curr); call != nil {
-		if sumReg := GetActiveSummaryRegistry(); sumReg != nil && sumReg.Evaluator != nil {
-			relSummary := sumReg.Evaluator.EvaluateCall(context.Background(), call, nil)
-			if relSummary != nil && relSummary.NonNullIfErrNil[retIdx] {
-				if errVal := findCallErrorValue(call); errVal == nil {
-					return true
-				}
-			}
-		}
-	}
 	return false
 }
 
@@ -301,8 +290,8 @@ func isConstNil(v ssa.Value) bool {
 	return false
 }
 
-// extractAddrFromLoad inspects v to determine if it is a load (*addr) from a local variable storage cell (*ssa.Alloc) or field address (*ssa.FieldAddr).
-func extractAddrFromLoad(v ssa.Value) ssa.Value {
+// extractCellFromLoad inspects v to determine if it is a load (*cell) from a local variable storage cell (*ssa.Alloc).
+func extractCellFromLoad(v ssa.Value) *ssa.Alloc {
 	curr := v
 	for curr != nil {
 		switch u := curr.(type) {
@@ -319,9 +308,6 @@ func extractAddrFromLoad(v ssa.Value) ssa.Value {
 				if alloc, ok := u.X.(*ssa.Alloc); ok {
 					return alloc
 				}
-				if fa, ok := u.X.(*ssa.FieldAddr); ok {
-					return fa
-				}
 			}
 			return nil
 		default:
@@ -331,24 +317,12 @@ func extractAddrFromLoad(v ssa.Value) ssa.Value {
 	return nil
 }
 
-// extractCellFromLoad inspects v to determine if it is a load (*cell) from a local variable storage cell (*ssa.Alloc).
-func extractCellFromLoad(v ssa.Value) *ssa.Alloc {
-	addr := extractAddrFromLoad(v)
-	if alloc, ok := addr.(*ssa.Alloc); ok {
-		return alloc
-	}
-	return nil
-}
-
 // valueContainsCell checks whether val references cell directly or through interface/type conversions.
-func valueContainsCell(val ssa.Value, cell ssa.Value) bool {
+func valueContainsCell(val ssa.Value, cell *ssa.Alloc) bool {
 	if val == nil || cell == nil {
 		return false
 	}
 	if val == cell {
-		return true
-	}
-	if fa, ok := cell.(*ssa.FieldAddr); ok && val == fa.X {
 		return true
 	}
 	switch u := val.(type) {
@@ -365,7 +339,7 @@ func valueContainsCell(val ssa.Value, cell ssa.Value) bool {
 }
 
 // isCellEscaped checks if instr passes cell by address to an external call or stores its address.
-func isCellEscaped(instr ssa.Instruction, cell ssa.Value) bool {
+func isCellEscaped(instr ssa.Instruction, cell *ssa.Alloc) bool {
 	switch v := instr.(type) {
 	case ssa.CallInstruction:
 		callCommon := v.Common()
@@ -391,12 +365,12 @@ func isCellEscaped(instr ssa.Instruction, cell ssa.Value) bool {
 }
 
 // ResolveReachingValue traces backwards from targetInstr along the execution path
-// to find the most recent value stored into targetAddr (*ssa.Alloc or *ssa.FieldAddr).
+// to find the most recent value stored into cell.
 // Returns:
 //   reachingVal: the stored value, or nil if uninitialized
 //   ok: true if reaching value was found or cell was uninitialized; false if cell escaped
-func ResolveReachingValue(fn *ssa.Function, path cfg.ExecutionPath, targetInstr ssa.Instruction, targetAddr ssa.Value) (ssa.Value, bool) {
-	if targetAddr == nil || targetInstr == nil || len(path.BlockIDs) == 0 {
+func ResolveReachingValue(fn *ssa.Function, path cfg.ExecutionPath, targetInstr ssa.Instruction, cell *ssa.Alloc) (ssa.Value, bool) {
+	if cell == nil || targetInstr == nil || len(path.BlockIDs) == 0 {
 		return nil, false
 	}
 
@@ -440,12 +414,12 @@ func ResolveReachingValue(fn *ssa.Function, path cfg.ExecutionPath, targetInstr 
 			instr := b.Instrs[i]
 
 			if store, ok := instr.(*ssa.Store); ok {
-				if isSameMemoryLocation(store.Addr, targetAddr) {
+				if store.Addr == cell {
 					return store.Val, true
 				}
 			}
 
-			if isCellEscaped(instr, targetAddr) {
+			if isCellEscaped(instr, cell) {
 				return nil, false
 			}
 		}
@@ -493,13 +467,13 @@ func checkPathReachingValue(fn *ssa.Function, path cfg.ExecutionPath, instr ssa.
 		}
 	}
 
-	// Case 2: ptrVal was loaded from a local memory cell (*ssa.Alloc) or struct field (*ssa.FieldAddr)
-	addr := extractAddrFromLoad(ptrVal)
-	if addr == nil {
+	// Case 2: ptrVal was loaded from a local memory cell (*ssa.Alloc)
+	cell := extractCellFromLoad(ptrVal)
+	if cell == nil {
 		return false, nil
 	}
 
-	reachingVal, ok := ResolveReachingValue(fn, path, instr, addr)
+	reachingVal, ok := ResolveReachingValue(fn, path, instr, cell)
 	if !ok {
 		// Could not determine reaching value (e.g. cell escaped to call)
 		return false, nil
