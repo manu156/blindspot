@@ -342,8 +342,16 @@ func isSameMemoryLocation(addr1, addr2 ssa.Value) bool {
 	}
 	fa1, ok1 := addr1.(*ssa.FieldAddr)
 	fa2, ok2 := addr2.(*ssa.FieldAddr)
-	if ok1 && ok2 {
-		return fa1.Field == fa2.Field && fa1.X == fa2.X
+	if ok1 && ok2 && fa1.Field == fa2.Field {
+		if fa1.X == fa2.X {
+			return true
+		}
+		// If base pointers are loads from the same variable cell:
+		cell1 := extractCellFromLoad(fa1.X)
+		cell2 := extractCellFromLoad(fa2.X)
+		if cell1 != nil && cell1 == cell2 {
+			return true
+		}
 	}
 	return false
 }

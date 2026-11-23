@@ -432,14 +432,14 @@ func (e *DynamicEvaluator) fallbackSummary(fn *ssa.Function) *RelationalSummary 
 		SliceLens:       make(map[int]int),
 	}
 
-	// Standard Go idiom: func(...) (*T, error) -> ret[0] != nil when err == nil
+	// Standard Go idiom: func(...) (*T, ..., error) -> ret[0] != nil when err == nil
 	if fn != nil && fn.Signature != nil && fn.Signature.Results() != nil {
 		results := fn.Signature.Results()
-		if results.Len() == 2 {
+		if results.Len() >= 2 {
 			ret0 := results.At(0).Type()
-			ret1 := results.At(1).Type()
+			retLast := results.At(results.Len() - 1).Type()
 			_, isPtr := ret0.Underlying().(*types.Pointer)
-			isErr := strings.Contains(ret1.String(), "error")
+			isErr := strings.Contains(retLast.String(), "error")
 			if isPtr && isErr {
 				summary.NonNullIfErrNil[0] = true
 			}
