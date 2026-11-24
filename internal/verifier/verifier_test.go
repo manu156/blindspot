@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/manu/blindspot/internal/cfg"
+	"github.com/manu/blindspot/internal/contracts"
 )
 
 func TestVerifyAccountCheckout(t *testing.T) {
@@ -137,6 +138,117 @@ func TestVerifyMinIOFallthrough(t *testing.T) {
 	}
 	if result.Issues[0].Type != "silent_fallthrough" {
 		t.Fatalf("unexpected issue type: %s", result.Issues[0].Type)
+	}
+	if result.Issues[0].Subtype != FallthroughSubtypeOmittedCase {
+		t.Fatalf("expected subtype %s, got %s", FallthroughSubtypeOmittedCase, result.Issues[0].Subtype)
+	}
+	if result.Issues[0].Severity != SeverityWarning {
+		t.Fatalf("expected severity %s, got %s", SeverityWarning, result.Issues[0].Severity)
+	}
+}
+
+func TestFallthroughSubtypes(t *testing.T) {
+	// 1. Test Error Swallow
+	fnErr, err := cfg.LoadFunction("../../testdata/fixtures/candidate_defects.go", "DemonstrateErrorSwallow")
+	if err != nil {
+		t.Fatalf("failed to load DemonstrateErrorSwallow: %v", err)
+	}
+	resErr := VerifyFunction(context.Background(), fnErr, cfg.HarvestPaths(fnErr))
+	if len(resErr.Issues) != 1 {
+		t.Fatalf("expected 1 issue for DemonstrateErrorSwallow, got %d", len(resErr.Issues))
+	}
+	if resErr.Issues[0].Subtype != FallthroughSubtypeErrorSwallow {
+		t.Fatalf("expected subtype %s, got %s", FallthroughSubtypeErrorSwallow, resErr.Issues[0].Subtype)
+	}
+	if resErr.Issues[0].Severity != SeverityWarning {
+		t.Fatalf("expected severity %s, got %s", SeverityWarning, resErr.Issues[0].Severity)
+	}
+
+	// 2. Test Switch Omitted Case
+	fnSwitch, err := cfg.LoadFunction("../../testdata/fixtures/candidate_defects.go", "DemonstrateSwitchOmittedCase")
+	if err != nil {
+		t.Fatalf("failed to load DemonstrateSwitchOmittedCase: %v", err)
+	}
+	resSwitch := VerifyFunction(context.Background(), fnSwitch, cfg.HarvestPaths(fnSwitch))
+	if len(resSwitch.Issues) != 1 {
+		t.Fatalf("expected 1 issue for DemonstrateSwitchOmittedCase, got %d", len(resSwitch.Issues))
+	}
+	if resSwitch.Issues[0].Subtype != FallthroughSubtypeOmittedCase {
+		t.Fatalf("expected subtype %s, got %s", FallthroughSubtypeOmittedCase, resSwitch.Issues[0].Subtype)
+	}
+	if resSwitch.Issues[0].Severity != SeverityWarning {
+		t.Fatalf("expected severity %s, got %s", SeverityWarning, resSwitch.Issues[0].Severity)
+	}
+
+	// 3. Test Domain Flow Split
+	fnDomain, err := cfg.LoadFunction("../../testdata/fixtures/candidate_defects.go", "DemonstrateDomainFlowSplit")
+	if err != nil {
+		t.Fatalf("failed to load DemonstrateDomainFlowSplit: %v", err)
+	}
+	resDomain := VerifyFunction(context.Background(), fnDomain, cfg.HarvestPaths(fnDomain))
+	if len(resDomain.Issues) != 1 {
+		t.Fatalf("expected 1 issue for DemonstrateDomainFlowSplit, got %d", len(resDomain.Issues))
+	}
+	if resDomain.Issues[0].Subtype != FallthroughSubtypeFlowSplit {
+		t.Fatalf("expected subtype %s, got %s", FallthroughSubtypeFlowSplit, resDomain.Issues[0].Subtype)
+	}
+	if resDomain.Issues[0].Severity != SeverityInfo {
+		t.Fatalf("expected severity %s, got %s", SeverityInfo, resDomain.Issues[0].Severity)
+	}
+}
+
+func TestFallthroughDeclarativeSuppression(t *testing.T) {
+	origReg := contracts.GetActiveRegistry()
+	defer contracts.SetActiveRegistry(origReg)
+
+	fnDomain, err := cfg.LoadFunction("../../testdata/fixtures/candidate_defects.go", "DemonstrateDomainFlowSplit")
+	if err != nil {
+		t.Fatalf("failed to load function: %v", err)
+	}
+	fnErr, err := cfg.LoadFunction("../../testdata/fixtures/candidate_defects.go", "DemonstrateErrorSwallow")
+	if err != nil {
+		t.Fatalf("failed to load function: %v", err)
+	}
+
+	// Case 1: Suppress domain flow splits via report_domain_flow_splits: false
+	reg := contracts.NewRegistry()
+	reportFlow := false
+	reg.SetAnalysisConfig(contracts.AnalysisConfig{
+		LogicGaps: contracts.LogicGapsConfig{
+			ReportDomainFlowSplits: &reportFlow,
+		},
+	})
+	contracts.SetActiveRegistry(reg)
+
+	resDomain := VerifyFunction(context.Background(), fnDomain, cfg.HarvestPaths(fnDomain))
+	if len(resDomain.Issues) != 0 {
+		t.Fatalf("expected domain flow split to be suppressed when report_domain_flow_splits=false, got %d issues", len(resDomain.Issues))
+	}
+	// Error swallow must NOT be suppressed
+	resErr := VerifyFunction(context.Background(), fnErr, cfg.HarvestPaths(fnErr))
+	if len(resErr.Issues) != 1 {
+		t.Fatalf("expected error swallow to remain reported, got %d", len(resErr.Issues))
+	}
+
+	// Case 2: Explicit suppression rule for DemonstrateDomainFlowSplit
+	reg2 := contracts.NewRegistry()
+	reportFlowTrue := true
+	reg2.SetAnalysisConfig(contracts.AnalysisConfig{
+		LogicGaps: contracts.LogicGapsConfig{
+			ReportDomainFlowSplits: &reportFlowTrue,
+			Suppress: []contracts.SuppressionRule{
+				{
+					EntryPoint: "DemonstrateDomainFlowSplit",
+					Reason:     "Intentional base pagination formatting",
+				},
+			},
+		},
+	})
+	contracts.SetActiveRegistry(reg2)
+
+	resDomain2 := VerifyFunction(context.Background(), fnDomain, cfg.HarvestPaths(fnDomain))
+	if len(resDomain2.Issues) != 0 {
+		t.Fatalf("expected DemonstrateDomainFlowSplit to be suppressed by rule, got %d issues", len(resDomain2.Issues))
 	}
 }
 

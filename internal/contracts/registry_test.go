@@ -155,3 +155,58 @@ func TestLibraryContractRegistration(t *testing.T) {
 		t.Errorf("expected my/custom/pkg.SafeLog to be ignored error call")
 	}
 }
+
+func TestRegistryLogicGapsConfig(t *testing.T) {
+	reg := NewRegistry()
+
+	// Default: should report domain flow splits (zero false negatives)
+	if !reg.ShouldReportDomainFlowSplits() {
+		t.Errorf("expected ShouldReportDomainFlowSplits to default to true")
+	}
+
+	// Suppression check: empty config should not suppress
+	suppressed, _ := reg.IsLogicGapSuppressed("myFunc", 100)
+	if suppressed {
+		t.Errorf("expected no suppression on empty config")
+	}
+
+	// Disable domain flow splits
+	reportFlow := false
+	reg.SetAnalysisConfig(AnalysisConfig{
+		LogicGaps: LogicGapsConfig{
+			ReportDomainFlowSplits: &reportFlow,
+			Suppress: []SuppressionRule{
+				{
+					EntryPoint: "QuestionList",
+					Line:       247,
+					Reason:     "Pagination URL formatting",
+				},
+				{
+					EntryPoint: "Search",
+					Line:       0, // all lines
+					Reason:     "Unauthenticated fallback",
+				},
+			},
+		},
+	})
+
+	if reg.ShouldReportDomainFlowSplits() {
+		t.Errorf("expected ShouldReportDomainFlowSplits to be false")
+	}
+
+	// Test suppression rule 1 (specific line)
+	sup1, reason1 := reg.IsLogicGapSuppressed("controller.(*QuestionController).QuestionList", 247)
+	if !sup1 || reason1 != "Pagination URL formatting" {
+		t.Errorf("expected suppression of QuestionList:247 with reason, got %v (%s)", sup1, reason1)
+	}
+	sup1OtherLine, _ := reg.IsLogicGapSuppressed("controller.(*QuestionController).QuestionList", 248)
+	if sup1OtherLine {
+		t.Errorf("unexpected suppression of QuestionList on different line 248")
+	}
+
+	// Test suppression rule 2 (all lines in Search)
+	sup2, reason2 := reg.IsLogicGapSuppressed("controller.Search", 72)
+	if !sup2 || reason2 != "Unauthenticated fallback" {
+		t.Errorf("expected suppression of Search:72, got %v (%s)", sup2, reason2)
+	}
+}

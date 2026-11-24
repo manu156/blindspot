@@ -11,13 +11,20 @@ import (
 	"golang.org/x/tools/go/ssa"
 )
 
+// Subtypes of silent fallthrough logic gaps.
+const (
+	FallthroughSubtypeErrorSwallow = "error_swallow" // Condition checks an error value without handling/return/log
+	FallthroughSubtypeOmittedCase  = "omitted_case"   // Branch in switch or if/else if dispatch performs no operations
+	FallthroughSubtypeFlowSplit    = "flow_split"     // Asymmetric domain data flow continues into normal execution
+)
+
 // checkSilentFallthroughs detects unhandled branch splits where one branch mutates or validates,
 // while the other falls through into normal execution without setting or checking values.
 // These are marked as ConfidencePotential and collapsed by default in the visualizer.
 func checkSilentFallthroughs(fn *ssa.Function, paths []cfg.ExecutionPath) []Issue {
 	var issues []Issue
 	seenLocations := make(map[string]bool)
-	controlLines := getControlStatementLines(fn)
+	ctrlInfo := getControlStatementInfo(fn)
 
 	for _, block := range fn.Blocks {
 		if block == nil || len(block.Succs) != 2 {
@@ -42,17 +49,12 @@ func checkSilentFallthroughs(fn *ssa.Function, paths []cfg.ExecutionPath) []Issu
 		// A silent fallthrough defect can only occur in a control-flow statement (if/switch/select).
 		// Branching blocks originating from pure expression-level short-circuit operators
 		// (such as `req.CanDelete = canList[0] || objectOwner`) cannot have missing branches.
-		if controlLines != nil && !controlLines[line] {
+		if len(ctrlInfo.controlLines) > 0 && !ctrlInfo.controlLines[line] {
 			continue
 		}
 
 		trueBlock := block.Succs[0]
 		falseBlock := block.Succs[1]
-
-		// If either successor is a direct terminal (return), this is a guard or exit, not a fallthrough
-		if blockHasReturn(trueBlock) || blockHasReturn(falseBlock) {
-			continue
-		}
 
 		// Detect if this if-statement has a direct fallthrough into the continuation block
 		isFallthrough := false
@@ -65,11 +67,6 @@ func checkSilentFallthroughs(fn *ssa.Function, paths []cfg.ExecutionPath) []Issu
 		}
 
 		if isFallthrough {
-			// Suppress warning if this is a pure boolean short-circuit evaluation diamond (e.g. a || b or a && b)
-			// if isPureBooleanShortCircuitDiamond(block, trueBlock, falseBlock) {
-			// 	continue
-			// }
-
 			// Suppress warning if this is an intentional, acknowledged error fallthrough
 			// where the error is logged and any companion return values are safely unused.
 			if isBenignLoggedFallthrough(fn, block, ifInstr, trueBlock, falseBlock) {
@@ -85,19 +82,63 @@ func checkSilentFallthroughs(fn *ssa.Function, paths []cfg.ExecutionPath) []Issu
 			condName := resolveConditionName(ifInstr.Cond)
 			exposure, exposureReason := ResolveIssueExposure(fn, nil, "silent_fallthrough")
 
+			// Determine diagnostic subtype based on condition operand types and AST statement context
+			errVal, isErrCheck, _ := extractErrorCondition(ifInstr.Cond)
+			var subtype string
+			var severity Severity
+			var title, desc, rem string
+
+			if isErrCheck && errVal != nil {
+				subtype = FallthroughSubtypeErrorSwallow
+				severity = SeverityWarning
+				title = fmt.Sprintf("Potential Error Swallow at L%d", line)
+				desc = fmt.Sprintf("Error check '%s' at line %d falls through silently without logging, return, or error handling.", condName, line)
+				rem = "Explicitly handle or return the error, or log it if the failure is intended to be swallowed."
+			} else if ctrlInfo.dispatchLines[line] {
+				subtype = FallthroughSubtypeOmittedCase
+				severity = SeverityWarning
+				title = fmt.Sprintf("Potential Omitted Case at L%d", line)
+				desc = fmt.Sprintf("Branch '%s' at line %d in dispatch control structure falls through silently without explicit actions or return.", condName, line)
+				rem = "Ensure all dispatch cases handle state or validation, or provide an explicit break/return."
+			} else {
+				subtype = FallthroughSubtypeFlowSplit
+				severity = SeverityInfo
+				title = fmt.Sprintf("Domain Flow Split at L%d", line)
+				desc = fmt.Sprintf("Condition '%s' at line %d evaluates domain data asymmetrically before continuing execution.", condName, line)
+				rem = "Verify whether this domain split is intentional default-continuation or an unhandled case."
+			}
+
+			// Declarative project suppression check
+			reg := contracts.GetActiveRegistry()
+			if reg != nil {
+				if subtype == FallthroughSubtypeFlowSplit && !reg.ShouldReportDomainFlowSplits() {
+					continue
+				}
+				fnName := safeFunctionName(fn)
+				if suppressed, _ := reg.IsLogicGapSuppressed(fnName, line); suppressed {
+					continue
+				}
+				if fn.Name() != "" && fn.Name() != fnName {
+					if suppressed, _ := reg.IsLogicGapSuppressed(fn.Name(), line); suppressed {
+						continue
+					}
+				}
+			}
+
 			issues = append(issues, Issue{
 				ID:             fmt.Sprintf("blindspot_fallthrough_%d", line),
 				Category:       CategoryLogicGap,
 				Type:           "silent_fallthrough",
+				Subtype:        subtype,
 				Confidence:     ConfidencePotential, // Tier 2: Collapsed by default
-				Severity:       SeverityWarning,
+				Severity:       severity,
 				Exposure:       exposure,
 				ExposureReason: exposureReason,
-				Title:          fmt.Sprintf("Potential Silent Fallthrough at L%d", line),
-				Description:    fmt.Sprintf("Decision on '%s' at line %d handles one branch with computations, but the alternate branch falls through silently to normal execution without explicit assignments or verification.", condName, line),
+				Title:          title,
+				Description:    desc,
 				Line:           line,
 				Target:         condName,
-				Remediation:    "Verify whether the fallthrough branch is intentional (default behavior) or represents an unhandled domain case.",
+				Remediation:    rem,
 			})
 		}
 	}
@@ -510,12 +551,21 @@ func isPureEvaluationBlock(b *ssa.BasicBlock) bool {
 	return true
 }
 
-// getControlStatementLines maps the source line range of all branching control statements (if/switch/select).
-func getControlStatementLines(fn *ssa.Function) map[int]bool {
-	if fn == nil || fn.Syntax() == nil || fn.Prog == nil || fn.Prog.Fset == nil {
-		return nil
+type controlStmtInfo struct {
+	controlLines  map[int]bool
+	dispatchLines map[int]bool
+}
+
+// getControlStatementInfo maps the source lines of control statements and multi-branch dispatches.
+func getControlStatementInfo(fn *ssa.Function) controlStmtInfo {
+	info := controlStmtInfo{
+		controlLines:  make(map[int]bool),
+		dispatchLines: make(map[int]bool),
 	}
-	lines := make(map[int]bool)
+	if fn == nil || fn.Syntax() == nil || fn.Prog == nil || fn.Prog.Fset == nil {
+		return info
+	}
+
 	ast.Inspect(fn.Syntax(), func(n ast.Node) bool {
 		if n == nil {
 			return true
@@ -525,30 +575,70 @@ func getControlStatementLines(fn *ssa.Function) map[int]bool {
 			start := fn.Prog.Fset.Position(stmt.Pos()).Line
 			end := fn.Prog.Fset.Position(stmt.End()).Line
 			for l := start; l <= end; l++ {
-				lines[l] = true
+				info.controlLines[l] = true
+			}
+			// If this IfStmt has an Else branch that is also an IfStmt,
+			// both the parent and child are part of an if-else if dispatch chain.
+			if stmt.Else != nil {
+				if elseIf, ok := stmt.Else.(*ast.IfStmt); ok {
+					markIfHeaderLines(fn, stmt, info.dispatchLines)
+					markIfHeaderLines(fn, elseIf, info.dispatchLines)
+				}
 			}
 		case *ast.SwitchStmt:
 			start := fn.Prog.Fset.Position(stmt.Pos()).Line
 			end := fn.Prog.Fset.Position(stmt.End()).Line
 			for l := start; l <= end; l++ {
-				lines[l] = true
+				info.controlLines[l] = true
+				info.dispatchLines[l] = true
 			}
 		case *ast.TypeSwitchStmt:
 			start := fn.Prog.Fset.Position(stmt.Pos()).Line
 			end := fn.Prog.Fset.Position(stmt.End()).Line
 			for l := start; l <= end; l++ {
-				lines[l] = true
+				info.controlLines[l] = true
+				info.dispatchLines[l] = true
 			}
 		case *ast.SelectStmt:
 			start := fn.Prog.Fset.Position(stmt.Pos()).Line
 			end := fn.Prog.Fset.Position(stmt.End()).Line
 			for l := start; l <= end; l++ {
-				lines[l] = true
+				info.controlLines[l] = true
+				info.dispatchLines[l] = true
 			}
 		}
 		return true
 	})
-	return lines
+	return info
+}
+
+func markIfHeaderLines(fn *ssa.Function, stmt *ast.IfStmt, dispatchLines map[int]bool) {
+	if stmt == nil || fn == nil || fn.Prog == nil || fn.Prog.Fset == nil {
+		return
+	}
+	start := fn.Prog.Fset.Position(stmt.Pos()).Line
+	end := start
+	if stmt.Body != nil {
+		end = fn.Prog.Fset.Position(stmt.Body.Pos()).Line
+	}
+	for l := start; l <= end; l++ {
+		dispatchLines[l] = true
+	}
+}
+
+// getControlStatementLines maps the source line range of all branching control statements (if/switch/select).
+func getControlStatementLines(fn *ssa.Function) map[int]bool {
+	return getControlStatementInfo(fn).controlLines
+}
+
+func safeFunctionName(fn *ssa.Function) string {
+	if fn == nil {
+		return ""
+	}
+	if fn.Pkg != nil && fn.Pkg.Pkg != nil {
+		return fn.String()
+	}
+	return fn.Name()
 }
 
 // isBooleanType checks if a type represents a boolean value.

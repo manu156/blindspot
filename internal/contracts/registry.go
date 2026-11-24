@@ -97,6 +97,29 @@ func (r *Registry) ShouldSuppressLoggedFallthrough() bool {
 	return true
 }
 
+// ShouldReportDomainFlowSplits returns whether domain flow splits should be reported.
+// Defaults to true (maintaining zero false negatives).
+func (r *Registry) ShouldReportDomainFlowSplits() bool {
+	if r.analysisConfig.LogicGaps.ReportDomainFlowSplits != nil {
+		return *r.analysisConfig.LogicGaps.ReportDomainFlowSplits
+	}
+	return true
+}
+
+// IsLogicGapSuppressed checks whether a logic gap at fnName and line is explicitly suppressed.
+func (r *Registry) IsLogicGapSuppressed(fnName string, line int) (bool, string) {
+	for _, rule := range r.analysisConfig.LogicGaps.Suppress {
+		if rule.Line != 0 && rule.Line != line {
+			continue
+		}
+		if rule.EntryPoint != "" && !strings.Contains(fnName, rule.EntryPoint) {
+			continue
+		}
+		return true, rule.Reason
+	}
+	return false, ""
+}
+
 // IsLoggingCall checks whether a call targets a logging function or method.
 func (r *Registry) IsLoggingCall(call *ssa.Call) bool {
 	if call == nil {

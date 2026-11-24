@@ -89,3 +89,33 @@ func FetchWithTimeout(parent context.Context, timeoutMs int) (string, error) {
 	cancel()
 	return "OK", nil
 }
+
+// DemonstrateErrorSwallow demonstrates an unhandled error fallthrough (error_swallow).
+func DemonstrateErrorSwallow(err error) string {
+	msg := "initial"
+	if err != nil {
+		msg = "failed"
+	}
+	return msg
+}
+
+// DemonstrateSwitchOmittedCase demonstrates a missing case in a dispatch switch statement (omitted_case).
+func DemonstrateSwitchOmittedCase(mode string) int {
+	val := 0
+	switch mode {
+	case "fast":
+		val = 1
+	case "slow":
+		// omitted case falls through into normal execution
+	}
+	return val
+}
+
+// DemonstrateDomainFlowSplit demonstrates an intentional domain pagination/state split (flow_split).
+func DemonstrateDomainFlowSplit(page int) string {
+	prefix := "base"
+	if page > 1 {
+		prefix = fmt.Sprintf("base-page-%d", page)
+	}
+	return prefix
+}

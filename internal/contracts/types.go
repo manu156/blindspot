@@ -54,10 +54,24 @@ type ProjectConfig struct {
 
 // AnalysisConfig defines analysis mode and exposure reporting preferences.
 type AnalysisConfig struct {
-	Mode                      string         `yaml:"mode"` // "app" (default) or "library"
-	Exposure                  ExposureConfig `yaml:"exposure"`
-	SuppressLoggedFallthrough *bool          `yaml:"suppress_logged_fallthrough"` // default: true
-	Logging                   LoggingConfig  `yaml:"logging"`
+	Mode                      string          `yaml:"mode"` // "app" (default) or "library"
+	Exposure                  ExposureConfig  `yaml:"exposure"`
+	SuppressLoggedFallthrough *bool           `yaml:"suppress_logged_fallthrough"` // default: true
+	Logging                   LoggingConfig   `yaml:"logging"`
+	LogicGaps                 LogicGapsConfig `yaml:"logic_gaps"`
+}
+
+// LogicGapsConfig defines preferences for logic gap and fallthrough analysis.
+type LogicGapsConfig struct {
+	ReportDomainFlowSplits *bool             `yaml:"report_domain_flow_splits"` // default: true (zero false negatives)
+	Suppress               []SuppressionRule `yaml:"suppress"`
+}
+
+// SuppressionRule specifies an intentional branch or pattern exempted from reporting.
+type SuppressionRule struct {
+	EntryPoint string `yaml:"entry_point"` // function/method name or substring match
+	Line       int    `yaml:"line"`        // optional line number (0 = all lines in entry point)
+	Reason     string `yaml:"reason"`
 }
 
 // ExposureConfig controls how unshielded API and exposure levels are reported.

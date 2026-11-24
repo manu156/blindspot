@@ -40,6 +40,7 @@ type Issue struct {
 	ID             string         `json:"id"`
 	Category       Category       `json:"category"`
 	Type           string         `json:"type"`       // "nil_dereference", "unchecked_error", "rollback_leak", "silent_fallthrough"
+	Subtype        string         `json:"subtype,omitempty"` // "error_swallow", "omitted_case", "flow_split"
 	Confidence     Confidence     `json:"confidence"` // "proven" vs "potential"
 	Severity       Severity       `json:"severity"`   // "critical", "high", "warning", "info"
 	Exposure       Exposure       `json:"exposure"`   // "reachable", "unshielded_api", "internal"
@@ -71,6 +72,7 @@ func (i Issue) ToCFG() cfg.BlindspotIssue {
 		ID:             i.ID,
 		Category:       i.Category,
 		Type:           i.Type,
+		Subtype:        i.Subtype,
 		Confidence:     i.Confidence,
 		Severity:       i.Severity,
 		Exposure:       i.Exposure,
