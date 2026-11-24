@@ -119,3 +119,21 @@ func DemonstrateDomainFlowSplit(page int) string {
 	}
 	return prefix
 }
+
+// DemonstrateDiscardedReturnError demonstrates returning nil error when err != nil (discarded_return_error).
+func DemonstrateDiscardedReturnError(err error) (string, error) {
+	if err != nil {
+		// BLINDSPOT: error swallowed via explicit return nil
+		return "", nil
+	}
+	return "ok", nil
+}
+
+// DemonstrateSafeFallbackReturn demonstrates returning a valid non-nil fallback object when err != nil.
+func DemonstrateSafeFallbackReturn(err error) (*CustomEvent, error) {
+	if err != nil {
+		// Safe: returns valid fallback object, intentional fallback
+		return &CustomEvent{ID: "fallback"}, nil
+	}
+	return &CustomEvent{ID: "primary"}, nil
+}

@@ -31,10 +31,13 @@ func VerifyFunction(ctx context.Context, fn *ssa.Function, paths []cfg.Execution
 	// 6. Formally Proven Unchecked Error Return Checker
 	result.Issues = append(result.Issues, checkUncheckedErrors(fn, paths)...)
 
-	// 7. Formally Proven Rollback & State Compensation Leak Checker
+	// 7. Formally Proven Discarded Error Return Checker
+	result.Issues = append(result.Issues, checkDiscardedReturnErrors(fn, paths)...)
+
+	// 8. Formally Proven Rollback & State Compensation Leak Checker
 	result.Issues = append(result.Issues, checkRollbackLeaks(fn, paths)...)
 
-	// 8. Potential / Unsure Silent Fallthrough Checker (Tier 2: Collapsed by Default)
+	// 9. Potential / Unsure Silent Fallthrough Checker (Tier 2: Collapsed by Default)
 	result.Issues = append(result.Issues, checkSilentFallthroughs(fn, paths)...)
 
 	// Count proven vs potential and exposure stats
