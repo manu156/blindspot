@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/manu/blindspot/internal/cfg"
+	"github.com/manu/blindspot/internal/contracts"
 	"github.com/manu/blindspot/internal/smt"
 	"golang.org/x/tools/go/ssa"
 )
@@ -432,7 +433,26 @@ func (e *DynamicEvaluator) fallbackSummary(fn *ssa.Function) *RelationalSummary 
 		SliceLens:       make(map[int]int),
 	}
 
-	// Standard Go idiom: func(...) (*T, ..., error) -> ret[0] != nil when err == nil
+	if fn != nil {
+		var pkgPath string
+		if fn.Pkg != nil && fn.Pkg.Pkg != nil {
+			pkgPath = fn.Pkg.Pkg.Path()
+		}
+		funcName := fn.Name()
+
+		// 1. Declarative library contracts (e.g. os/exec.Command -> non-nil)
+		reg := contracts.GetActiveRegistry()
+		if reg != nil && fn.Signature != nil && fn.Signature.Results() != nil {
+			numResults := fn.Signature.Results().Len()
+			for i := 0; i < numResults; i++ {
+				if reg.IsGuaranteedNonNilReturn(pkgPath, funcName, i) {
+					summary.NonNullIfErrNil[i] = true
+				}
+			}
+		}
+	}
+
+	// 2. Standard Go idiom: func(...) (*T, ..., error) -> ret[0] != nil when err == nil
 	if fn != nil && fn.Signature != nil && fn.Signature.Results() != nil {
 		results := fn.Signature.Results()
 		if results.Len() >= 2 {

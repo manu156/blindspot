@@ -1,0 +1,10 @@
+package: "strings"
+description: "Standard library strings utility contracts"
+
+functions:
+  - name: "NewReader"
+    returns:
+      0: non_nil
+  - name: "NewReplacer"
+    returns:
+      0: non_nil

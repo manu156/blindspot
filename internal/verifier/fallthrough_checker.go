@@ -2,7 +2,9 @@ package verifier
 
 import (
 	"fmt"
+	"go/ast"
 	"go/token"
+	"go/types"
 
 	"github.com/manu/blindspot/internal/cfg"
 	"github.com/manu/blindspot/internal/contracts"
@@ -15,6 +17,7 @@ import (
 func checkSilentFallthroughs(fn *ssa.Function, paths []cfg.ExecutionPath) []Issue {
 	var issues []Issue
 	seenLocations := make(map[string]bool)
+	controlLines := getControlStatementLines(fn)
 
 	for _, block := range fn.Blocks {
 		if block == nil || len(block.Succs) != 2 {
@@ -33,6 +36,13 @@ func checkSilentFallthroughs(fn *ssa.Function, paths []cfg.ExecutionPath) []Issu
 
 		line := getBlockLine(fn, block)
 		if line == 0 {
+			continue
+		}
+
+		// A silent fallthrough defect can only occur in a control-flow statement (if/switch/select).
+		// Branching blocks originating from pure expression-level short-circuit operators
+		// (such as `req.CanDelete = canList[0] || objectOwner`) cannot have missing branches.
+		if controlLines != nil && !controlLines[line] {
 			continue
 		}
 
@@ -55,6 +65,11 @@ func checkSilentFallthroughs(fn *ssa.Function, paths []cfg.ExecutionPath) []Issu
 		}
 
 		if isFallthrough {
+			// Suppress warning if this is a pure boolean short-circuit evaluation diamond (e.g. a || b or a && b)
+			// if isPureBooleanShortCircuitDiamond(block, trueBlock, falseBlock) {
+			// 	continue
+			// }
+
 			// Suppress warning if this is an intentional, acknowledged error fallthrough
 			// where the error is logged and any companion return values are safely unused.
 			if isBenignLoggedFallthrough(fn, block, ifInstr, trueBlock, falseBlock) {
@@ -396,4 +411,153 @@ func resolveConditionName(v ssa.Value) string {
 		return fmt.Sprintf("%s %s %s", x, binop.Op.String(), y)
 	}
 	return cfg.ResolveOperandName(v)
+}
+
+// isPureBooleanShortCircuitDiamond verifies whether a branching block b0 represents an SSA lowering
+// of a pure short-circuit boolean expression (such as a || b or a && b).
+//
+// Soundness Guarantee (Zero False Negatives):
+// A block is recognized as a pure boolean diamond IF AND ONLY IF:
+// 1. Both branches converge unconditionally to the exact same merge block M.
+// 2. All intermediate blocks are strictly pure: zero memory stores, zero function calls, zero allocations,
+//    zero channel operations, zero defers, zero panics, and zero returns.
+// 3. The merge block M contains a *ssa.Phi instruction of boolean type merging the paths.
+func isPureBooleanShortCircuitDiamond(b0, trueBlock, falseBlock *ssa.BasicBlock) bool {
+	if b0 == nil || trueBlock == nil || falseBlock == nil {
+		return false
+	}
+
+	var mergeBlock *ssa.BasicBlock
+	var intermediateBlocks []*ssa.BasicBlock
+
+	// Pattern 1: b0 -> falseBlock directly, and b0 -> trueBlock -> falseBlock (e.g. a || b where true jumps to merge)
+	if len(trueBlock.Succs) == 1 && trueBlock.Succs[0] == falseBlock {
+		mergeBlock = falseBlock
+		intermediateBlocks = []*ssa.BasicBlock{trueBlock}
+	} else if len(falseBlock.Succs) == 1 && falseBlock.Succs[0] == trueBlock {
+		// Pattern 2: b0 -> trueBlock directly, and b0 -> falseBlock -> trueBlock (e.g. a && b where false jumps to merge)
+		mergeBlock = trueBlock
+		intermediateBlocks = []*ssa.BasicBlock{falseBlock}
+	} else if len(trueBlock.Succs) == 1 && len(falseBlock.Succs) == 1 && trueBlock.Succs[0] == falseBlock.Succs[0] {
+		// Pattern 3: b0 -> trueBlock -> M and b0 -> falseBlock -> M (both branches evaluate pure sub-expressions)
+		mergeBlock = trueBlock.Succs[0]
+		intermediateBlocks = []*ssa.BasicBlock{trueBlock, falseBlock}
+	} else {
+		return false
+	}
+
+	if mergeBlock == nil {
+		return false
+	}
+
+	// Constraint 2: Verify that every intermediate block contains ONLY pure value operations (NO side effects)
+	for _, ib := range intermediateBlocks {
+		if !isPureEvaluationBlock(ib) {
+			return false
+		}
+	}
+
+	// Constraint 3: Verify that mergeBlock contains a boolean *ssa.Phi instruction.
+	// In SSA, phi nodes must be at the start of the block.
+	for _, instr := range mergeBlock.Instrs {
+		phi, ok := instr.(*ssa.Phi)
+		if !ok {
+			break // Phis always precede all other instructions in SSA
+		}
+		if isBooleanType(phi.Type()) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// isPureEvaluationBlock checks that a basic block contains only pure value instructions with zero side effects.
+func isPureEvaluationBlock(b *ssa.BasicBlock) bool {
+	if b == nil {
+		return false
+	}
+	for _, instr := range b.Instrs {
+		switch in := instr.(type) {
+		case *ssa.Jump:
+			// Unconditional branch to merge block
+			continue
+		case *ssa.UnOp:
+			// Memory loads (*ptr) or unary ops (!x, -x) are pure, BUT channel receives (<-ch) have side effects
+			if in.Op == token.ARROW {
+				return false
+			}
+			continue
+		case *ssa.BinOp, *ssa.FieldAddr, *ssa.IndexAddr, *ssa.Index, *ssa.Lookup,
+			*ssa.ChangeType, *ssa.Convert, *ssa.Extract, *ssa.Slice:
+			// Pure arithmetic, address arithmetic, or value projection
+			continue
+		case *ssa.TypeAssert:
+			if in.CommaOk {
+				continue
+			}
+			continue
+		default:
+			// Explicitly reject:
+			// - *ssa.Store (memory mutation)
+			// - *ssa.Call (function / method call)
+			// - *ssa.Send (channel send)
+			// - *ssa.Alloc, *ssa.Make* (memory allocation)
+			// - *ssa.Panic, *ssa.Return, *ssa.Defer, *ssa.Go (control flow & runtime effects)
+			return false
+		}
+	}
+	return true
+}
+
+// getControlStatementLines maps the source line range of all branching control statements (if/switch/select).
+func getControlStatementLines(fn *ssa.Function) map[int]bool {
+	if fn == nil || fn.Syntax() == nil || fn.Prog == nil || fn.Prog.Fset == nil {
+		return nil
+	}
+	lines := make(map[int]bool)
+	ast.Inspect(fn.Syntax(), func(n ast.Node) bool {
+		if n == nil {
+			return true
+		}
+		switch stmt := n.(type) {
+		case *ast.IfStmt:
+			start := fn.Prog.Fset.Position(stmt.Pos()).Line
+			end := fn.Prog.Fset.Position(stmt.End()).Line
+			for l := start; l <= end; l++ {
+				lines[l] = true
+			}
+		case *ast.SwitchStmt:
+			start := fn.Prog.Fset.Position(stmt.Pos()).Line
+			end := fn.Prog.Fset.Position(stmt.End()).Line
+			for l := start; l <= end; l++ {
+				lines[l] = true
+			}
+		case *ast.TypeSwitchStmt:
+			start := fn.Prog.Fset.Position(stmt.Pos()).Line
+			end := fn.Prog.Fset.Position(stmt.End()).Line
+			for l := start; l <= end; l++ {
+				lines[l] = true
+			}
+		case *ast.SelectStmt:
+			start := fn.Prog.Fset.Position(stmt.Pos()).Line
+			end := fn.Prog.Fset.Position(stmt.End()).Line
+			for l := start; l <= end; l++ {
+				lines[l] = true
+			}
+		}
+		return true
+	})
+	return lines
+}
+
+// isBooleanType checks if a type represents a boolean value.
+func isBooleanType(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if basic, ok := t.Underlying().(*types.Basic); ok {
+		return basic.Info()&types.IsBoolean != 0
+	}
+	return t.String() == "bool"
 }

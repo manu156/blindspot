@@ -1,0 +1,26 @@
+package: "fmt"
+description: "Standard library fmt I/O and formatting contracts"
+
+functions:
+  - name: "Print"
+    ignore_error: true
+  - name: "Printf"
+    ignore_error: true
+  - name: "Println"
+    ignore_error: true
+  - name: "Fprint"
+    ignore_error: true
+  - name: "Fprintf"
+    ignore_error: true
+  - name: "Fprintln"
+    ignore_error: true
+  - name: "Sprint"
+    ignore_error: true
+  - name: "Sprintf"
+    ignore_error: true
+  - name: "Sprintln"
+    ignore_error: true
+  - name: "Errorf"
+    ignore_error: true
+    returns:
+      0: non_nil

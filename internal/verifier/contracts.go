@@ -10,20 +10,16 @@ import (
 	"golang.org/x/tools/go/ssa"
 )
 
-var activeRegistry *contracts.Registry
 var activeSummaryRegistry *summary.SummaryRegistry
 
 // GetActiveRegistry returns the configured contract registry, lazily initializing with defaults if unset.
 func GetActiveRegistry() *contracts.Registry {
-	if activeRegistry == nil {
-		activeRegistry, _ = contracts.LoadProjectContracts("")
-	}
-	return activeRegistry
+	return contracts.GetActiveRegistry()
 }
 
 // SetActiveRegistry configures the active contract registry.
 func SetActiveRegistry(reg *contracts.Registry) {
-	activeRegistry = reg
+	contracts.SetActiveRegistry(reg)
 }
 
 // GetActiveSummaryRegistry returns the active inter-procedural summary registry.

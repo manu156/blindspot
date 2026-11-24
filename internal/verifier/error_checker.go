@@ -108,12 +108,25 @@ func extractReturnedError(call *ssa.Call) (ssa.Value, string) {
 	}
 
 	callName := ""
+	var pkgPath string
 	if callCommon.StaticCallee() != nil {
 		callName = callCommon.StaticCallee().Name()
+		if callCommon.StaticCallee().Pkg != nil && callCommon.StaticCallee().Pkg.Pkg != nil {
+			pkgPath = callCommon.StaticCallee().Pkg.Pkg.Path()
+		}
 	} else if callCommon.Method != nil {
 		callName = callCommon.Method.Name()
-	} else {
+		if callCommon.Method.Pkg() != nil {
+			pkgPath = callCommon.Method.Pkg().Path()
+		}
+	} else if callCommon.Value != nil {
 		callName = callCommon.Value.Name()
+	}
+
+	// 1. Declarative library contracts (e.g. fmt.Println, fmt.Printf -> ignore_error: true)
+	reg := GetActiveRegistry()
+	if reg != nil && reg.IsIgnoredErrorCall(pkgPath, callName) {
+		return nil, ""
 	}
 
 	// Ignore standard library error constructors (e.g. errors.New, fmt.Errorf)

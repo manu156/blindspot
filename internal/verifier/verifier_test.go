@@ -118,6 +118,9 @@ func TestVerifyMinIOFallthrough(t *testing.T) {
 		t.Fatalf("failed to load function: %v", err)
 	}
 
+	controlLines := getControlStatementLines(fn)
+	t.Logf("MinIO control lines: %v", controlLines)
+
 	paths := cfg.HarvestPaths(fn)
 	result := VerifyFunction(context.Background(), fn, paths)
 	if result == nil {
@@ -134,6 +137,28 @@ func TestVerifyMinIOFallthrough(t *testing.T) {
 	}
 	if result.Issues[0].Type != "silent_fallthrough" {
 		t.Fatalf("unexpected issue type: %s", result.Issues[0].Type)
+	}
+}
+
+func TestVerifyBooleanShortCircuitNotFallthrough(t *testing.T) {
+	fn, err := cfg.LoadFunction("../../testdata/fixtures/candidate_defects.go", "EvaluatePermission")
+	if err != nil {
+		t.Fatalf("failed to load function: %v", err)
+	}
+
+	paths := cfg.HarvestPaths(fn)
+	result := VerifyFunction(context.Background(), fn, paths)
+	if result == nil {
+		t.Fatal("expected verification result")
+	}
+
+	for _, issue := range result.Issues {
+		if issue.Type == "silent_fallthrough" {
+			t.Fatalf("unexpected silent_fallthrough issue on pure boolean expression: %s", issue.Title)
+		}
+	}
+	if result.Potential != 0 {
+		t.Fatalf("expected 0 potential issues, got %d", result.Potential)
 	}
 }
 

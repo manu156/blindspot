@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/manu/blindspot/configs/frameworks"
+	"github.com/manu/blindspot/configs/stdlib"
 	"gopkg.in/yaml.v3"
 )
 
@@ -20,19 +21,28 @@ var DefaultFrameworkNames = []string{"net_http", "gin", "cobra"}
 func LoadProjectContracts(projectRoot string) (*Registry, error) {
 	registry := NewRegistry()
 
-	// 1. Load built-in framework configs from embedded FS
+	// 1. Load built-in standard library contracts from embedded FS
+	builtinLibraries, err := loadBuiltinLibraries()
+	if err != nil {
+		return nil, fmt.Errorf("failed to load built-in stdlib configs: %w", err)
+	}
+	for _, lib := range builtinLibraries {
+		registry.RegisterLibrary(lib)
+	}
+
+	// 2. Load built-in framework configs from embedded FS
 	builtinFrameworks, err := loadBuiltinFrameworks()
 	if err != nil {
 		return nil, fmt.Errorf("failed to load built-in framework configs: %w", err)
 	}
 
-	// 2. Discover project config file
+	// 3. Discover project config file
 	projConfig, err := loadProjectConfigFile(projectRoot)
 	if err != nil {
 		return nil, err
 	}
 
-	// 3. Register frameworks
+	// 4. Register frameworks
 	if projConfig != nil && len(projConfig.Frameworks) > 0 {
 		for _, name := range projConfig.Frameworks {
 			fw, ok := builtinFrameworks[name]
@@ -54,13 +64,49 @@ func LoadProjectContracts(projectRoot string) (*Registry, error) {
 		}
 	}
 
-	// 4. Register custom project contracts
+	// 5. Register custom project contracts and libraries
 	if projConfig != nil {
+		for _, lib := range projConfig.Libraries {
+			libCopy := lib
+			registry.RegisterLibrary(&libCopy)
+		}
 		registry.RegisterProjectContracts(projConfig.Contracts)
 		registry.SetAnalysisConfig(projConfig.Analysis)
 	}
 
 	return registry, nil
+}
+
+// loadBuiltinLibraries reads all YAML files embedded in configs/stdlib.
+func loadBuiltinLibraries() (map[string]*LibraryContract, error) {
+	result := make(map[string]*LibraryContract)
+
+	entries, err := fs.ReadDir(stdlib.FS, ".")
+	if err != nil {
+		return nil, err
+	}
+
+	for _, entry := range entries {
+		if entry.IsDir() || (!strings.HasSuffix(entry.Name(), ".yaml") && !strings.HasSuffix(entry.Name(), ".yml")) {
+			continue
+		}
+
+		data, err := fs.ReadFile(stdlib.FS, entry.Name())
+		if err != nil {
+			return nil, fmt.Errorf("failed to read embedded stdlib config %s: %w", entry.Name(), err)
+		}
+
+		var lib LibraryContract
+		if err := yaml.Unmarshal(data, &lib); err != nil {
+			return nil, fmt.Errorf("failed to parse embedded stdlib config %s: %w", entry.Name(), err)
+		}
+
+		if lib.Package != "" {
+			result[lib.Package] = &lib
+		}
+	}
+
+	return result, nil
 }
 
 // loadBuiltinFrameworks reads all YAML files embedded in configs/frameworks.

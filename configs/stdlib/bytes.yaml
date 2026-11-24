@@ -1,0 +1,13 @@
+package: "bytes"
+description: "Standard library bytes utility contracts"
+
+functions:
+  - name: "NewBuffer"
+    returns:
+      0: non_nil
+  - name: "NewBufferString"
+    returns:
+      0: non_nil
+  - name: "NewReader"
+    returns:
+      0: non_nil

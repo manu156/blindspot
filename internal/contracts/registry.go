@@ -7,20 +7,41 @@ import (
 	"golang.org/x/tools/go/ssa"
 )
 
+var globalRegistry *Registry
+
+// GetActiveRegistry returns the active contract registry, initializing with defaults if unset.
+func GetActiveRegistry() *Registry {
+	if globalRegistry == nil {
+		globalRegistry, _ = LoadProjectContracts("")
+	}
+	return globalRegistry
+}
+
+// SetActiveRegistry sets the active global contract registry.
+func SetActiveRegistry(reg *Registry) {
+	globalRegistry = reg
+}
+
 // Registry manages active framework and project contracts for verification.
 type Registry struct {
-	frameworks        map[string]*FrameworkConfig
-	nonNilTypes       map[string]bool
-	handlerRules      []HandlerRule
-	injectedReceivers InjectedReceivers
-	analysisConfig    AnalysisConfig
+	frameworks              map[string]*FrameworkConfig
+	libraries               map[string]*LibraryContract
+	guaranteedNonNilReturns map[string]map[int]bool // "pkg.func" -> retIdx -> true
+	ignoredErrorCalls       map[string]bool         // "pkg.func" -> true or "func" -> true
+	nonNilTypes             map[string]bool
+	handlerRules            []HandlerRule
+	injectedReceivers       InjectedReceivers
+	analysisConfig          AnalysisConfig
 }
 
 // NewRegistry initializes an empty contract registry.
 func NewRegistry() *Registry {
 	return &Registry{
-		frameworks:  make(map[string]*FrameworkConfig),
-		nonNilTypes: make(map[string]bool),
+		frameworks:              make(map[string]*FrameworkConfig),
+		libraries:               make(map[string]*LibraryContract),
+		guaranteedNonNilReturns: make(map[string]map[int]bool),
+		ignoredErrorCalls:       make(map[string]bool),
+		nonNilTypes:             make(map[string]bool),
 		analysisConfig: AnalysisConfig{
 			Mode: "app",
 		},
@@ -203,6 +224,79 @@ func (r *Registry) RegisterProjectContracts(c ProjectContracts) {
 
 	r.injectedReceivers.Packages = append(r.injectedReceivers.Packages, c.InjectedReceivers.Packages...)
 	r.injectedReceivers.Types = append(r.injectedReceivers.Types, c.InjectedReceivers.Types...)
+}
+
+// RegisterLibrary registers a library contract and its function return/error rules.
+func (r *Registry) RegisterLibrary(lib *LibraryContract) {
+	if lib == nil {
+		return
+	}
+	r.libraries[lib.Package] = lib
+
+	for _, fn := range lib.Functions {
+		key := lib.Package + "." + fn.Name
+		if fn.IgnoreError {
+			r.ignoredErrorCalls[key] = true
+			r.ignoredErrorCalls[fn.Name] = true
+		}
+		for retIdx, retType := range fn.Returns {
+			if strings.EqualFold(retType, "non_nil") || strings.EqualFold(retType, "non_null") {
+				if r.guaranteedNonNilReturns[key] == nil {
+					r.guaranteedNonNilReturns[key] = make(map[int]bool)
+				}
+				r.guaranteedNonNilReturns[key][retIdx] = true
+			}
+		}
+	}
+}
+
+// IsGuaranteedNonNilReturn checks whether return value at retIdx of pkg.funcName is guaranteed non-nil.
+func (r *Registry) IsGuaranteedNonNilReturn(pkgPath, funcName string, retIdx int) bool {
+	if r == nil {
+		return false
+	}
+	if pkgPath != "" {
+		key := pkgPath + "." + funcName
+		if retMap, ok := r.guaranteedNonNilReturns[key]; ok && retMap[retIdx] {
+			return true
+		}
+		// Also match suffix for packages like "vendor/os/exec" or "os/exec"
+		for regKey, retMap := range r.guaranteedNonNilReturns {
+			if retMap[retIdx] && strings.HasSuffix(regKey, "."+funcName) {
+				regPkg := strings.TrimSuffix(regKey, "."+funcName)
+				if strings.HasSuffix(pkgPath, regPkg) || strings.HasSuffix(regPkg, pkgPath) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// IsIgnoredErrorCall checks whether an unhandled error returned by pkg.funcName is explicitly ignorable.
+func (r *Registry) IsIgnoredErrorCall(pkgPath, funcName string) bool {
+	if r == nil {
+		return false
+	}
+	if pkgPath != "" {
+		key := pkgPath + "." + funcName
+		if r.ignoredErrorCalls[key] {
+			return true
+		}
+		for regKey := range r.ignoredErrorCalls {
+			if strings.HasSuffix(regKey, "."+funcName) {
+				regPkg := strings.TrimSuffix(regKey, "."+funcName)
+				if strings.HasSuffix(pkgPath, regPkg) || strings.HasSuffix(regPkg, pkgPath) {
+					return true
+				}
+			}
+		}
+	}
+	// Also check simple function name if package is empty
+	if r.ignoredErrorCalls[funcName] {
+		return true
+	}
+	return false
 }
 
 // IsNonNilParameter checks whether a given SSA value represents a parameter guaranteed non-nil.

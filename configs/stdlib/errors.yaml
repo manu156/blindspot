@@ -1,0 +1,8 @@
+package: "errors"
+description: "Standard library errors package contracts"
+
+functions:
+  - name: "New"
+    ignore_error: true
+    returns:
+      0: non_nil

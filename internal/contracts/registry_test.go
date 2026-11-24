@@ -85,3 +85,73 @@ func TestProjectConfigLoading(t *testing.T) {
 		t.Errorf("package %q should NOT match injected receivers pattern", nonMatchingPkg)
 	}
 }
+
+func TestBuiltinStdlibLoading(t *testing.T) {
+	libs, err := loadBuiltinLibraries()
+	if err != nil {
+		t.Fatalf("loadBuiltinLibraries failed: %v", err)
+	}
+
+	for _, expectedPkg := range []string{"os/exec", "fmt", "strings", "bytes", "errors"} {
+		if lib, ok := libs[expectedPkg]; !ok || lib == nil {
+			t.Errorf("expected embedded stdlib package %q not found", expectedPkg)
+		} else {
+			if len(lib.Functions) == 0 {
+				t.Errorf("expected stdlib package %q to declare functions", expectedPkg)
+			}
+		}
+	}
+}
+
+func TestLibraryContractRegistration(t *testing.T) {
+	reg, err := LoadProjectContracts("")
+	if err != nil {
+		t.Fatalf("LoadProjectContracts failed: %v", err)
+	}
+
+	// 1. Verify os/exec.Command return contract
+	if !reg.IsGuaranteedNonNilReturn("os/exec", "Command", 0) {
+		t.Errorf("expected os/exec.Command return 0 to be guaranteed non-nil")
+	}
+	if !reg.IsGuaranteedNonNilReturn("os/exec", "CommandContext", 0) {
+		t.Errorf("expected os/exec.CommandContext return 0 to be guaranteed non-nil")
+	}
+	if reg.IsGuaranteedNonNilReturn("os/exec", "Command", 1) {
+		t.Errorf("unexpected non-nil return for index 1 on os/exec.Command")
+	}
+
+	// 2. Verify fmt.Println ignored error contract
+	if !reg.IsIgnoredErrorCall("fmt", "Println") {
+		t.Errorf("expected fmt.Println to be marked as ignored error call")
+	}
+	if !reg.IsIgnoredErrorCall("fmt", "Printf") {
+		t.Errorf("expected fmt.Printf to be marked as ignored error call")
+	}
+	if reg.IsIgnoredErrorCall("os", "Open") {
+		t.Errorf("os.Open should NOT be an ignored error call")
+	}
+
+	// 3. Custom library registration
+	customLib := &LibraryContract{
+		Package: "my/custom/pkg",
+		Functions: []LibraryFunctionContract{
+			{
+				Name:        "MustAlloc",
+				Returns:     map[int]string{0: "non_nil"},
+				IgnoreError: false,
+			},
+			{
+				Name:        "SafeLog",
+				IgnoreError: true,
+			},
+		},
+	}
+	reg.RegisterLibrary(customLib)
+
+	if !reg.IsGuaranteedNonNilReturn("my/custom/pkg", "MustAlloc", 0) {
+		t.Errorf("expected my/custom/pkg.MustAlloc to be guaranteed non-nil")
+	}
+	if !reg.IsIgnoredErrorCall("my/custom/pkg", "SafeLog") {
+		t.Errorf("expected my/custom/pkg.SafeLog to be ignored error call")
+	}
+}

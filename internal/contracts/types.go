@@ -29,12 +29,27 @@ type HandlerRule struct {
 	ReceiverNonNil bool     `yaml:"receiver_non_nil"`
 }
 
+// LibraryContract defines contracts for functions and methods in a package (stdlib or third-party).
+type LibraryContract struct {
+	Package     string                    `yaml:"package"`
+	Description string                    `yaml:"description"`
+	Functions   []LibraryFunctionContract `yaml:"functions"`
+}
+
+// LibraryFunctionContract specifies contracts for a specific function or method.
+type LibraryFunctionContract struct {
+	Name        string         `yaml:"name"`
+	Returns     map[int]string `yaml:"returns"`      // index -> "non_nil"
+	IgnoreError bool           `yaml:"ignore_error"` // true if error return may safely be ignored (e.g. fmt.Println)
+}
+
 // ProjectConfig defines project-level framework activations and custom invariants.
 type ProjectConfig struct {
-	Name       string           `yaml:"name"`
-	Frameworks []string         `yaml:"frameworks"`
-	Contracts  ProjectContracts `yaml:"contracts"`
-	Analysis   AnalysisConfig   `yaml:"analysis"`
+	Name       string            `yaml:"name"`
+	Frameworks []string          `yaml:"frameworks"`
+	Libraries  []LibraryContract `yaml:"libraries"`
+	Contracts  ProjectContracts  `yaml:"contracts"`
+	Analysis   AnalysisConfig    `yaml:"analysis"`
 }
 
 // AnalysisConfig defines analysis mode and exposure reporting preferences.

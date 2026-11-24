@@ -62,6 +62,14 @@ func RecordMetrics(req *BatchRequest, key string, val string) error {
 	return nil
 }
 
+// EvaluatePermission demonstrates short-circuit boolean assignment:
+// canDelete := hasRole || isOwner.
+// Must NOT be flagged as a silent fallthrough because it is an expression, not a control statement.
+func EvaluatePermission(hasRole, isOwner bool) bool {
+	canDelete := hasRole || isOwner
+	return canDelete
+}
+
 // FetchWithTimeout demonstrates Context Cancel Leak:
 // context.WithTimeout called without defer cancel(), exiting on error without cancel().
 func FetchWithTimeout(parent context.Context, timeoutMs int) (string, error) {

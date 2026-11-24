@@ -1,0 +1,10 @@
+package: "os/exec"
+description: "Standard library os/exec process execution contracts"
+
+functions:
+  - name: "Command"
+    returns:
+      0: non_nil
+  - name: "CommandContext"
+    returns:
+      0: non_nil
