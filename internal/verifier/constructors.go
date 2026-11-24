@@ -36,15 +36,14 @@ func AnalyzeStructConstructors(pkg *ssa.Package, structType *types.Named) *Struc
 	}
 	structSummaryCache[typeKey] = summary
 
-	// Find constructor functions returning *structType
+	// Find constructor functions for structType
 	for _, member := range pkg.Members {
 		fn, ok := member.(*ssa.Function)
 		if !ok || fn.Signature == nil {
 			continue
 		}
 
-		// A constructor must return *T or (*T, error)
-		if !returnsStructPointer(fn.Signature, structType) {
+		if !isConstructorFor(fn, structType) {
 			continue
 		}
 
@@ -84,7 +83,7 @@ func AnalyzeStructConstructors(pkg *ssa.Package, structType *types.Named) *Struc
 			for _, instr := range block.Instrs {
 				if alloc, ok := instr.(*ssa.Alloc); ok {
 					if ptr, ok := alloc.Type().(*types.Pointer); ok {
-						if ptr.Elem() == structType || ptr.Elem().String() == structType.String() {
+						if types.Identical(ptr.Elem(), structType) || ptr.Elem().String() == structType.String() {
 							summary.HasConstructor = true
 						}
 					}
@@ -96,21 +95,84 @@ func AnalyzeStructConstructors(pkg *ssa.Package, structType *types.Named) *Struc
 	return summary
 }
 
-func returnsStructPointer(sig *types.Signature, target *types.Named) bool {
+// isConstructorFor checks whether fn returns an allocated *target or an interface implemented by *target.
+func isConstructorFor(fn *ssa.Function, target *types.Named) bool {
+	if fn == nil || fn.Signature == nil || target == nil {
+		return false
+	}
+
+	sig := fn.Signature
 	results := sig.Results()
 	if results == nil || results.Len() == 0 {
 		return false
 	}
 
+	targetPtr := types.NewPointer(target)
+
+	// 1. Signature return type check
 	for i := 0; i < results.Len(); i++ {
 		retType := results.At(i).Type()
+
+		// Direct pointer: *T
 		if ptr, ok := retType.(*types.Pointer); ok {
-			if ptr.Elem() == target || ptr.Elem().String() == target.String() {
+			if types.Identical(ptr.Elem(), target) || ptr.Elem().String() == target.String() {
+				return true
+			}
+		}
+
+		// Interface implemented by *T
+		if iface, ok := retType.Underlying().(*types.Interface); ok {
+			if iface.NumMethods() > 0 && (types.Implements(targetPtr, iface) || types.Implements(target, iface)) {
 				return true
 			}
 		}
 	}
+
+	// 2. Trace Return instructions in SSA body if available
+	for _, block := range fn.Blocks {
+		if block == nil {
+			continue
+		}
+		for _, instr := range block.Instrs {
+			ret, ok := instr.(*ssa.Return)
+			if !ok {
+				continue
+			}
+			for _, rVal := range ret.Results {
+				if rVal == nil {
+					continue
+				}
+				// Pointer to target
+				if ptr, ok := rVal.Type().(*types.Pointer); ok {
+					if types.Identical(ptr.Elem(), target) || ptr.Elem().String() == target.String() {
+						return true
+					}
+				}
+				// ChangeInterface or MakeInterface wrapping target pointer
+				if ci, ok := rVal.(*ssa.ChangeInterface); ok && ci.X != nil {
+					if ptr, ok := ci.X.Type().(*types.Pointer); ok {
+						if types.Identical(ptr.Elem(), target) || ptr.Elem().String() == target.String() {
+							return true
+						}
+					}
+				}
+				if mi, ok := rVal.(*ssa.MakeInterface); ok && mi.X != nil {
+					if ptr, ok := mi.X.Type().(*types.Pointer); ok {
+						if types.Identical(ptr.Elem(), target) || ptr.Elem().String() == target.String() {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+
 	return false
+}
+
+// ResetStructSummaryCache clears the constructor summary cache (useful for testing).
+func ResetStructSummaryCache() {
+	structSummaryCache = make(map[string]*StructSummary)
 }
 
 func isInitializedValue(v ssa.Value) bool {

@@ -74,6 +74,14 @@ func LoadProjectContracts(projectRoot string) (*Registry, error) {
 		registry.SetAnalysisConfig(projConfig.Analysis)
 	}
 
+	// 6. Automatically detect project DI containers (Wire, Fx)
+	if projectRoot != "" {
+		if di := DetectProjectDI(projectRoot); di != nil {
+			registry.RegisterInjectedPackages(di.Packages...)
+			registry.RegisterInjectedTypes(di.Types...)
+		}
+	}
+
 	return registry, nil
 }
 

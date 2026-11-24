@@ -249,6 +249,24 @@ func (r *Registry) RegisterProjectContracts(c ProjectContracts) {
 	r.injectedReceivers.Types = append(r.injectedReceivers.Types, c.InjectedReceivers.Types...)
 }
 
+// RegisterInjectedPackages adds package paths whose receivers are injected by DI.
+func (r *Registry) RegisterInjectedPackages(pkgs ...string) {
+	for _, p := range pkgs {
+		if p != "" {
+			r.injectedReceivers.Packages = append(r.injectedReceivers.Packages, p)
+		}
+	}
+}
+
+// RegisterInjectedTypes adds types whose receivers are injected by DI.
+func (r *Registry) RegisterInjectedTypes(types ...string) {
+	for _, t := range types {
+		if t != "" {
+			r.injectedReceivers.Types = append(r.injectedReceivers.Types, t)
+		}
+	}
+}
+
 // RegisterLibrary registers a library contract and its function return/error rules.
 func (r *Registry) RegisterLibrary(lib *LibraryContract) {
 	if lib == nil {
