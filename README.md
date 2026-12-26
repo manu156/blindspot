@@ -206,3 +206,7 @@ blindspot analyze --file handler.go --func ProcessOrder --serve
 #### 🌐 Phase 4: Inter-Procedural Inlining & Pluggable Language Frontends
 - [ ] **Inter-Procedural Helper Inlining:** Automatically inlines 1-level private helper functions (`validateInput`, `checkPermissions`) into business milestones.
 - [ ] **Standardized Blindspot Execution Protocol (BEP):** Decouples SMT solver, clustering, and visualizer as a universal core with pluggable language frontends (TypeScript/Node.js, Java/Kotlin).
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
